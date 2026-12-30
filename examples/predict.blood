@@ -1,0 +1,16 @@
+namespace examples.predict
+
+/// Predictions x * w + bias, for x of shape [rows, features] and w of shape [features].
+fn predict(x: hematite.View, w: hematite.View, bias: f64) -> hematite.Tensor needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    x.matmul(w)?.view().add(hematite.Tensor.scalar(bias).view())?
+}
+
+pub fn main() fails { hematite.Error, blas.Error } {
+    provide { blas.Ref } {
+        let x = hematite.Tensor.from_vec([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])?
+        let w: Vec<f64> = [0.5, -1.0, 2.0]
+        let y = predict(x.view(), hematite.View.from_slice([3], w)?, 10.0)?
+        assert y.shape() == [2]
+        assert y.as_slice() == [14.5, 19.0]
+    }
+}

@@ -1,0 +1,46 @@
+namespace examples.nearest
+
+/// Squared Euclidean distance from every row of points to every row of centers.
+/// Shapes [n, d] and [k, d] give [n, k]. The intermediate holds n * k * d values.
+fn squared_distances(points: hematite.View, centers: hematite.View) -> hematite.Tensor fails { hematite.Error } {
+    if points.rank() != 2 { fail .Rank { expected: 2, actual: points.rank() } }
+    if centers.rank() != 2 { fail .Rank { expected: 2, actual: centers.rank() } }
+    let n = points.shape()[0]
+    let d = points.shape()[1]
+    // [n, 1, d] - [k, d] broadcasts to [n, k, d].
+    let delta = points.reshape([n, 1, d])?.sub(centers)?
+    delta.view().mul(delta.view())?.view().reduce_axis(-1, .Sum)?
+}
+
+/// Index of the smallest value in each row. The first one wins a tie.
+fn nearest(distances: hematite.Tensor) -> Vec<u64> {
+    let k = distances.shape()[1]
+    let values = distances.as_slice()
+    let labels: Vec<u64> = []
+    for i in 0..distances.shape()[0] {
+        let best: u64 = 0
+        for j in 1..k {
+            if values[i * k + j] < values[i * k + best] { best = j }
+        }
+        labels.push(best)
+    }
+    labels
+}
+
+pub fn main() fails { hematite.Error, std.sys.IoError } {
+    provide { std.sys.Host } {
+        // Width and height of five parts, and the nominal size of three part types.
+        let parts = hematite.Tensor.from_vec([5, 2], [1.0, 2.0, 4.0, 4.0, 9.0, 1.0, 1.5, 2.5, 8.0, 0.0])?
+        let types = hematite.Tensor.from_vec([3, 2], [1.0, 2.0, 4.0, 5.0, 8.0, 1.0])?
+        let distances = squared_distances(parts.view(), types.view())?
+        assert distances.shape() == [5, 3]
+        assert distances.get([1, 1])? == 1.0
+        let labels = nearest(distances)
+        assert labels == [0, 1, 2, 0, 2]
+        // A column mismatch is a typed error, not a crash or a wrong answer.
+        let bad = try squared_distances(parts.view(), types.view().transpose()?)
+        assert bad is .Err(.Broadcast)
+        std.sys.Stdio.write_out("Nearest type for each part: ${labels}\n")?
+        std.sys.Stdio.write_out("Squared distances: ${distances.into_vec()}\n")?
+    }
+}

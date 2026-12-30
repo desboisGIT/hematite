@@ -1,0 +1,127 @@
+namespace examples.cookbook
+
+// Each test backs one row of docs/COOKBOOK.md. Keep the two in step.
+
+test "matrix product" {
+    provide { blas.Ref } {
+        let a = hematite.Tensor.from_vec([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])?
+        let b = hematite.Tensor.from_vec([3, 2], [1.0, 0.0, 0.0, 1.0, 1.0, 1.0])?
+        let c = a.view().matmul(b.view())?
+        assert c.shape() == [2, 2]
+        assert c.as_slice() == [4.0, 5.0, 10.0, 11.0]
+    }
+}
+
+test "matrix times vector" {
+    provide { blas.Ref } {
+        let a = hematite.Tensor.from_vec([2, 2], [1.0, 2.0, 3.0, 4.0])?
+        let x: Vec<f64> = [10.0, 1.0]
+        let y = a.view().matmul(hematite.View.from_slice([2], x)?)?
+        assert y.as_slice() == [12.0, 34.0]
+    }
+}
+
+test "scale every value" {
+    let x = hematite.Tensor.from_vec([3], [1.0, 2.0, 3.0])?
+    let half = hematite.Tensor.scalar(0.5)
+    assert x.view().mul(half.view())?.as_slice() == [0.5, 1.0, 1.5]
+}
+
+test "subtract column means" {
+    let x = hematite.Tensor.from_vec([2, 2], [1.0, 10.0, 3.0, 30.0])?
+    let means = x.view().reduce_axis(0, .Mean, .Keep)?
+    assert means.shape() == [1, 2]
+    assert x.view().sub(means.view())?.as_slice() == [-1.0, -10.0, 1.0, 10.0]
+}
+
+test "one column without copying" {
+    let x = hematite.Tensor.from_vec([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])?
+    let last = x.view().select(1, -1)?
+    assert last.shape() == [2]
+    assert last.sum() == 9.0
+}
+
+test "differences between neighbours" {
+    let x: Vec<f64> = [1.0, 4.0, 9.0, 16.0]
+    let v = hematite.View.from_slice([4], x)?
+    assert v.diff()?.as_slice() == [3.0, 5.0, 7.0]
+}
+
+test "reuse one output" {
+    let a = hematite.Tensor.ones([2, 2])?
+    let b = hematite.Tensor.full([2, 2], 2.0)?
+    let out = hematite.Tensor.zeros([2, 2])?
+    a.view().apply_into(.Add, b.view(), mut out)?
+    assert out.as_slice() == [3.0, 3.0, 3.0, 3.0]
+}
+
+test "apply a function to every value" {
+    let x = hematite.Tensor.from_vec([3], [1.0, 4.0, 9.0])?
+    assert x.view().sqrt().as_slice() == [1.0, 2.0, 3.0]
+}
+
+test "standardize columns" {
+    let x = hematite.Tensor.from_vec([3, 2], [1.0, 10.0, 2.0, 20.0, 3.0, 30.0])?
+    let v = x.view()
+    let z = v.sub(v.reduce_axis(0, .Mean, .Keep)?.view())?.view().div(v.stddev_axis(0, 1, .Keep)?.view())?
+    assert z.as_slice() == [-1.0, -1.0, 0.0, 0.0, 1.0, 1.0]
+}
+
+test "largest position in each row" {
+    let x = hematite.Tensor.from_vec([2, 3], [1.0, 7.0, 3.0, 9.0, 2.0, 4.0])?
+    assert x.view().argmax_axis(1)?.as_slice() == [1, 0]
+}
+
+test "replace bad values" {
+    let x = hematite.Tensor.from_vec([3], [1.0, std.f64.NAN, 3.0])?
+    let zero = hematite.Tensor.scalar(0.0)
+    assert x.view().is_finite().where(x.view(), zero.view())?.as_slice() == [1.0, 0.0, 3.0]
+}
+
+test "count values above a limit" {
+    let x = hematite.Tensor.from_vec([4], [1.0, 5.0, 3.0, 8.0])?
+    let limit = hematite.Tensor.scalar(3.0)
+    assert x.view().compare(.Gt, limit.view())?.count_true() == 2
+}
+
+test "running total" {
+    let x = hematite.Tensor.from_vec([4], [1.0, 2.0, 3.0, 4.0])?
+    assert x.view().cumsum()?.as_slice() == [1.0, 3.0, 6.0, 10.0]
+}
+
+test "covariance of columns" {
+    let x = hematite.Tensor.from_vec([3, 2], [1.0, 2.0, 2.0, 4.0, 3.0, 6.0])?
+    assert x.view().covariance()?.as_slice() == [1.0, 2.0, 2.0, 4.0]
+}
+
+test "join rows" {
+    let a = hematite.Tensor.from_vec([1, 2], [1.0, 2.0])?
+    let b = hematite.Tensor.from_vec([2, 2], [3.0, 4.0, 5.0, 6.0])?
+    let c = hematite.concatenate([a.view(), b.view()])?
+    assert c.shape() == [3, 2]
+    assert c.as_slice() == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+}
+
+test "exchange a NumPy file" {
+    let x = hematite.Tensor.from_vec([2, 2], [1.0, 2.0, 3.0, 4.0])?
+    let bytes = x.view().transpose()?.to_npy()?
+    let y = hematite.Tensor.from_npy(bytes)?
+    assert y.shape() == [2, 2]
+    assert y.as_slice() == [1.0, 3.0, 2.0, 4.0]
+}
+
+test "row probabilities" {
+    let x = hematite.Tensor.from_vec([2, 2], [0.0, 0.0, 1000.0, 1000.0])?
+    let v = x.view()
+    let e = v.sub(v.reduce_axis(1, .Max, .Keep)?.view())?.view().exp()
+    let p = e.view().div(e.view().reduce_axis(1, .Sum, .Keep)?.view())?
+    assert p.as_slice() == [0.5, 0.5, 0.5, 0.5]
+}
+
+test "repeatable random start" {
+    let first = std.rand.seeded(7)
+    let second = std.rand.seeded(7)
+    let a = hematite.Tensor.normal([2, 3], mut first)?
+    let b = hematite.Tensor.normal([2, 3], mut second)?
+    assert a.as_slice() == b.as_slice()
+}

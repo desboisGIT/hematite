@@ -1,0 +1,22 @@
+namespace digits.web
+
+/// Write ten class probabilities for one 8 x 8 image. Returns the digit, or -1 on bad input.
+@export("digits_predict")
+pub fn digits_predict(parameters: [f64], image: [f64], mut out: [f64]) -> i32 {
+    if parameters.len() != digits.model.PARAMETERS || out.len() != digits.model.CLASSES { return -1 }
+    let result: Option<hematite.Tensor> = try run(parameters, image)
+    match result {
+        .Some(y) => {
+            for i in 0..out.len() { out[i] = y.as_slice()[i] }
+            digits.model.largest(out).to_i32()
+        }
+        .None => -1
+    }
+}
+
+fn run(parameters: [f64], image: [f64]) -> hematite.Tensor fails { hematite.Error, blas.Error } {
+    provide { blas.Ref } {
+        let x = hematite.View.from_slice([1, digits.model.PIXELS], image)?
+        digits.model.predict(digits.model.from_parameters(parameters)?, x)?
+    }
+}

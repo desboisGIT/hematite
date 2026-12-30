@@ -1,0 +1,10 @@
+/// `digits`: a handwritten digit classifier trained and run with Hematite.
+Package {
+    name: "digits"
+    entry: "digits.train"
+    deps: [
+        Dep { name: "hematite" }
+        Dep { name: "blas", source: .Blood }
+    ]
+    ffi: Ffi { symbols: ["digits_predict"] }
+}

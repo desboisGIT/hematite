@@ -1,0 +1,61 @@
+namespace digits.model
+
+pub const PIXELS: u64 = 64
+pub const HIDDEN: u64 = 32
+pub const CLASSES: u64 = 10
+/// Number of trained values: two weight matrices and two bias rows.
+pub const PARAMETERS: u64 = 2410
+
+/// Borrowed parameters of a network with one hidden layer.
+pub struct Model {
+    w1: hematite.View
+    b1: hematite.View
+    w2: hematite.View
+    b2: hematite.View
+}
+
+/// View one flat buffer as the four parameter matrices, without copying.
+pub fn from_parameters(p: [f64]) -> Model fails { hematite.Error } {
+    let a = PIXELS * HIDDEN
+    let b = a + HIDDEN
+    let c = b + HIDDEN * CLASSES
+    Model {
+        w1: hematite.View.from_slice([PIXELS, HIDDEN], p[0..a])?
+        b1: hematite.View.from_slice([1, HIDDEN], p[a..b])?
+        w2: hematite.View.from_slice([HIDDEN, CLASSES], p[b..c])?
+        b2: hematite.View.from_slice([1, CLASSES], p[c..p.len()])?
+    }
+}
+
+/// Hidden activations for a batch of images, one image per row.
+pub fn hidden(m: Model, x: hematite.View) -> hematite.Tensor
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let h = x.matmul(m.w1)?.view().add(m.b1)?
+    let values = h.as_slice_mut()
+    for i in 0..values.len() { if values[i] < 0.0 { values[i] = 0.0 } }
+    h
+}
+
+/// Class probabilities for each row of hidden activations.
+pub fn output(m: Model, h: hematite.View) -> hematite.Tensor
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let scores = h.matmul(m.w2)?.view().add(m.b2)?
+    let top = scores.view().reduce_axis(1, .Max, .Keep)?
+    let odds = scores.view().sub(top.view())?
+    let values = odds.as_slice_mut()
+    for i in 0..values.len() { values[i] = values[i].exp() }
+    let total = odds.view().reduce_axis(1, .Sum, .Keep)?
+    odds.view().div(total.view())?
+}
+
+pub fn predict(m: Model, x: hematite.View) -> hematite.Tensor
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let h = hidden(m, x)?
+    output(m, h.view())?
+}
+
+pub fn largest(xs: [f64]) -> u64 {
+    let best: u64 = 0
+    for i in 0..xs.len() { if xs[i] > xs[best] { best = i } }
+    best
+}

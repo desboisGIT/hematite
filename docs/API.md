@@ -10,6 +10,7 @@ Run `blood map --sig 'hematite.*'` to see the signatures in the version
 you installed. The [centered Gram matrix](../examples/main.blood),
 [interleaved samples](../examples/views.blood) and
 [batched predictions](../examples/native/main.blood) are executable programs.
+The [cookbook](COOKBOOK.md) has a tested recipe for most operations here.
 
 ## Getting data in and out
 
@@ -20,6 +21,10 @@ you installed. The [centered Gram matrix](../examples/main.blood),
 | `Tensor.scalar(x)` | One value of shape `[]`. |
 | `Tensor.zeros(shape)?`, `ones(shape)?`, `full(shape, value)?` | Allocate and fill a dense tensor. |
 | `Tensor.eye(n)?`, `Tensor.iota(shape)?` | Identity matrix or zero-based linear indices in C order. Indices above 2⁵³ may round. |
+| `v.zeros_like()`, `ones_like()`, `full_like(value)` | Dense tensor with the shape of a view. |
+| `Tensor.arange(start, stop, step)?` | Integer half-open range stored as f64. The step defaults to 1. A step pointing away from the stop gives shape `[0]`. |
+| `Tensor.linspace(start, stop, n, endpoint)?` | Evenly spaced values between finite bounds. The endpoint is included by default. One sample is the start. |
+| `Tensor.uniform(shape, mut rng)?`, `normal(shape, mut rng)?` | Draw from [0, 1) or the standard normal using your own `std.rand` stream. The same seed gives the same values. |
 | `t.shape()`, `rank()`, `len()`, `is_empty()` | Borrow the extents, count axes, count elements, or test whether any extent is zero. Also available on views. |
 | `t.get(indices)?`, `t.set(indices, value)?` | Read or write one element using exactly one signed index per axis. Views support reads. |
 | `t.as_slice()`, `t.as_slice_mut()` | Borrow the dense buffer. For a mutable slice, bind the result to a local before writing an element. |
@@ -53,6 +58,8 @@ metadata and copies no element data. Prepare views once for repeated work.
 | `v.broadcast_to(shape)?` | Expand singleton and missing leading axes using zero strides. |
 | `v.reshape(shape)?` | View the same contiguous interval with a new shape of equal volume. |
 | `t.reshape(shape)?` | Change an owner's shape in place, preserving order and contents. |
+| `v.expand_dims(axis)?` | Insert a singleton axis. A negative axis counts from the end of the result. |
+| `v.squeeze()`, `v.squeeze_axis(axis)?` | Drop every singleton axis, or one named axis that must be a singleton. |
 
 Slice bounds are half-open and clipped as in Python. Use
 `hematite.Slice { start: .Some(1), stop: .Some(-1) }` to drop the two
@@ -86,6 +93,39 @@ with `hematite.broadcast_shape(left, right)?`.
   metadata. Unit, reversed and repeated values use four-lane SIMD where
   possible. Short tails and irregular strides use scalar indexing.
 
+## Joining arrays
+
+`hematite.concatenate([a, b], axis)?` joins views along an existing axis.
+All other axes must match. `hematite.stack([a, b], axis)?` joins equal
+shapes along a new axis. The axis defaults to 0. Both copy their inputs
+and need at least one. Check every input before allocating the result.
+
+## Elementwise math
+
+`abs`, `sqrt`, `exp`, `expm1`, `log`, `log1p`, `sin`, `cos`, `tan` and
+`pow(exponent)` return a new tensor of the same shape and cannot fail.
+They apply Blood's f64 function to each value. Invalid inputs follow IEEE
+rules. The square root or logarithm of a negative number is NaN, and the
+logarithm of zero is negative infinity. `pow` with an exponent of 0.5
+maps negative infinity to positive infinity, while `sqrt` gives NaN.
+
+`v.clip(low, high)?` limits values to an inclusive range and keeps NaNs.
+NaN or reversed bounds return `.InvalidBounds`.
+
+## Masks and selection
+
+`x.compare(op, y)?` broadcasts two views and returns a `hematite.Mask`.
+The operations are `.Eq`, `.Ne`, `.Lt`, `.Le`, `.Gt` and `.Ge`. NaN is
+unequal to everything, including itself. `x.is_nan()` and `x.is_finite()`
+classify values. Build a mask from your own booleans with
+`Mask.from_vec(shape, move values)?`.
+
+| Mask operation | Result |
+|---|---|
+| `m.where(yes, no)?` | A tensor that takes `yes` where the mask is true and `no` elsewhere. All three broadcast. The value not chosen has no effect, even if it is NaN. |
+| `m.any()`, `m.all()`, `m.count_true()` | Summaries over all entries. For an empty mask `any` is false and `all` is true. |
+| `m.shape()`, `m.get(indices)?`, `m.as_slice()` | Read the shape, one entry or all entries in row-major order. |
+
 ## Reductions
 
 `v.sum()` returns an f64. `v.reduce(op)?` reduces all axes.
@@ -105,6 +145,50 @@ Compensation reduces lost low-order terms. It cannot guarantee correct
 rounding, prevent overflow of an intermediate sum, or recover from it.
 A finite mean can overflow if its numerator overflows. Opposite
 infinities produce NaN. No operation silently omits NaNs.
+
+## Statistics
+
+Observations are rows and variables are columns.
+
+| Operation | Result |
+|---|---|
+| `v.variance(ddof)?`, `v.stddev(ddof)?` | One value over all elements. |
+| `v.variance_axis(axis, ddof, dims)?`, `v.stddev_axis(axis, ddof, dims)?` | One value per group. Pass `.Keep` to retain the axis. |
+| `v.covariance(ddof)?`, `v.correlation()?` | A symmetric matrix over the columns of a matrix. |
+| `v.covariance_blas(ddof)?`, `v.correlation_blas()?` | The same, using your BLAS provider for the products. Much faster on large inputs with a native provider. |
+
+**The divisor differs by default.** Variance and standard deviation divide by
+n, as NumPy does. Pass 1 for the sample estimate. Covariance divides by
+n − 1. At least one more sample than `ddof` is needed, otherwise the
+call returns `.DegreesOfFreedom`. No samples at all is `.EmptyReduction`.
+
+Values are shifted and scaled before squaring. Small spreads around a large
+offset survive, and a standard deviation can be finite when the variance
+overflows. A NaN or infinity affects only its own column. A constant
+column has zero variance and NaN correlations. Default products are
+compensated. The BLAS versions can differ in the last digits, but their
+diagonal is identical.
+
+## Positions, differences and running totals
+
+`v.argmin()?` and `v.argmax()?` return a flat row-major position as u64.
+`argmin_axis(axis, dims)?` and `argmax_axis(axis, dims)?` return
+`hematite.Indices`, with `shape()`, `get(indices)?` and `as_slice()`.
+Ties give the first position. If a group contains NaN, the first NaN wins.
+An empty group returns `.EmptyReduction`.
+
+`v.diff(axis)?` subtracts each value from the next. `v.cumsum(axis)?` gives
+compensated running totals of the same shape. Both default to the last axis.
+
+## NumPy files
+
+`Tensor.from_npy(bytes)?` reads one array and `v.to_npy()?` writes one. The
+library works on bytes, so your application decides about file access.
+Only NPY version 1.0 with little-endian f64 values in C order is
+supported. Anything else returns `.UnsupportedNpy`, and damaged input returns
+`.InvalidNpy` before memory is allocated for values. Every bit is preserved,
+including NaN payloads. No Python objects are ever decoded. From NumPy,
+save with `np.save(path, np.ascontiguousarray(x, dtype="<f8"))`.
 
 ## Linear algebra
 
@@ -155,6 +239,11 @@ privileges. There is no implicit provider switch or automatic fallback.
 | `.OutputShape` | Incorrect reused destination, even when element counts match |
 | `.EmptyReduction` | At least one empty group lacks an identity |
 | `.Contraction` | Unequal inner matrix dimensions |
+| `.EmptyInput`, `.JoinShape` | Joining no arrays, or arrays whose other axes differ |
+| `.NotSingleton` | Squeezing an axis whose size is not one |
+| `.InvalidBounds` | NaN or reversed bounds in `clip`, or a nonfinite end in `linspace` |
+| `.DegreesOfFreedom` | Too few samples for the requested `ddof` |
+| `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |
 
 The [views example](../examples/views.blood) handles a shape failure with
 `try` and verifies that the output is intact. For BLAS argument errors,

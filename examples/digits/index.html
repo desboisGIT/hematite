@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Digit reader in Blood, with Hematite</title>
+<meta name="description" content="Draw a digit. A small neural network written in Blood reads it in your browser.">
+<style>
+  :root { color-scheme: light dark; --bg:#faf9f7; --ink:#201c1a; --soft:#6b625d; --line:#d9d2cc; --mark:#a5331f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#181513; --ink:#f0ebe6; --soft:#a89e97; --line:#3b3430; --mark:#e8674c; } }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,sans-serif }
+  main { max-width:760px; margin:0 auto; padding:32px 16px }
+  h1 { font-size:28px; line-height:1.2; margin:0 0 8px }
+  p { margin:0 0 16px; max-width:62ch } a { color:var(--mark) }
+  .row { display:grid; grid-template-columns:minmax(0,320px) minmax(0,1fr); gap:32px; margin:24px 0 }
+  @media (max-width:620px) { .row { grid-template-columns:1fr } }
+  #pad { width:100%; aspect-ratio:1; background:#fff; border:1px solid var(--line); border-radius:8px; touch-action:none; cursor:crosshair; display:block }
+  .tools { display:flex; align-items:center; gap:16px; margin-top:12px; color:var(--soft); font-size:14px }
+  button { font:inherit; color:var(--ink); background:none; border:1px solid var(--line); border-radius:6px; padding:8px 16px; cursor:pointer }
+  button:focus-visible { outline:2px solid var(--mark); outline-offset:2px }
+  #seen { width:48px; height:48px; image-rendering:pixelated; border:1px solid var(--line) }
+  #digit { font-size:72px; line-height:1; font-weight:600; min-height:72px }
+  #status { color:var(--soft); min-height:24px; margin-bottom:12px }
+  .bar { display:grid; grid-template-columns:16px 1fr 48px; gap:8px; align-items:center; font-variant-numeric:tabular-nums; font-size:14px }
+  .track { height:10px; background:var(--line); border-radius:3px; overflow:hidden } .fill { height:100%; width:0; background:var(--soft) }
+  .top .fill { background:var(--mark) } .bar span:last-child { text-align:right }
+  footer { color:var(--soft); font-size:14px; border-top:1px solid var(--line); padding-top:16px }
+</style>
+</head>
+<body>
+<main>
+  <h1>Draw a digit</h1>
+  <p>A small neural network reads it in your browser. The network was trained and runs in <a href="https://github.com/anomalyco/blood">Blood</a>, with <a href="https://github.com/desboisGIT/hematite">Hematite</a> doing the matrix work.</p>
+  <div class="row">
+    <div>
+      <canvas id="pad" width="320" height="320" aria-label="Drawing area"></canvas>
+      <div class="tools"><button id="clear">Clear</button><canvas id="seen" width="8" height="8" aria-hidden="true"></canvas><span>What the network sees: 8 × 8 pixels</span></div>
+    </div>
+    <div>
+      <div id="digit" aria-live="polite"></div>
+      <div id="status">Loading…</div>
+      <div id="bars"></div>
+    </div>
+  </div>
+  <footer>It reads 341 of 360 held-out test digits correctly. Your drawing will differ from its training data, so expect some misses. Nothing you draw leaves this page. Training data: <a href="https://archive.ics.uci.edu/dataset/80/optical+recognition+of+handwritten+digits">UCI handwritten digits</a>.</footer>
+</main>
+<script type="module">
+import { toPixels, load } from "./digits.js";
+const $ = id => document.getElementById(id);
+const pad = $("pad"), ctx = pad.getContext("2d", { willReadFrequently: true });
+$("bars").innerHTML = [...Array(10).keys()].map(d => `<div class="bar"><span>${d}</span><div class="track"><div class="fill"></div></div><span></span></div>`).join("");
+const bars = [...document.querySelectorAll(".bar")];
+let predict, last = null;
+function clear() {
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, 320, 320);
+  $("seen").getContext("2d").clearRect(0, 0, 8, 8); $("digit").textContent = "";
+  $("status").textContent = predict ? "Draw one digit, large." : "Loading…";
+  bars.forEach(b => { b.className = "bar"; b.children[1].firstChild.style.width = 0; b.children[2].textContent = ""; });
+}
+function read() {
+  if (!predict) return;
+  const rgba = ctx.getImageData(0, 0, 320, 320).data, ink = new Uint8Array(320 * 320);
+  for (let i = 0; i < ink.length; i++) ink[i] = rgba[i * 4] < 128 ? 1 : 0;
+  const pixels = toPixels(ink, 320); if (!pixels) return;
+  const img = new ImageData(8, 8);
+  pixels.forEach((v, i) => { const g = 255 - v * 255; img.data.set([g, g, g, 255], i * 4); });
+  $("seen").getContext("2d").putImageData(img, 0, 0);
+  const { digit, odds } = predict(pixels);
+  $("digit").textContent = digit; $("status").textContent = `${(odds[digit] * 100).toFixed(0)}% confident`;
+  bars.forEach((b, d) => { b.className = d === digit ? "bar top" : "bar"; b.children[1].firstChild.style.width = odds[d] * 100 + "%"; b.children[2].textContent = (odds[d] * 100).toFixed(0) + "%"; });
+}
+const at = e => { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left) * 320 / r.width, (e.clientY - r.top) * 320 / r.height]; };
+pad.onpointerdown = e => { pad.setPointerCapture(e.pointerId); last = at(e); draw(e); };
+pad.onpointermove = e => { if (last) draw(e); };
+pad.onpointerup = pad.onpointercancel = () => { last = null; };
+function draw(e) {
+  const p = at(e); ctx.strokeStyle = "#000"; ctx.lineWidth = 28; ctx.lineCap = ctx.lineJoin = "round";
+  ctx.beginPath(); ctx.moveTo(...last); ctx.lineTo(...p); ctx.stroke(); last = p; read();
+}
+$("clear").onclick = clear; clear();
+load(async f => { const r = await fetch(f); if (!r.ok) throw new Error(f); return r.arrayBuffer(); })
+  .then(p => { predict = p; clear(); }, () => { $("status").textContent = "Could not load the network. This page needs a browser with WebAssembly SIMD."; });
+</script>
+</body>
+</html>

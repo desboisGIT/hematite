@@ -1,0 +1,59 @@
+namespace digits.digits_tests
+
+fn sample(n: u64, scale: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let s: u64 = 7
+    for _ in 0..n {
+        s = (s * 1103 + 12345) % 65536
+        out.push((s.to_f64() / 65536.0 - 0.5) * scale)
+    }
+    out
+}
+
+fn loss(p: [f64], x: [f64], labels: [u64]) -> f64 fails { hematite.Error, blas.Error } {
+    provide { blas.Ref } {
+        let m = digits.model.from_parameters(p)?
+        let y = digits.model.predict(m, hematite.View.from_slice([labels.len(), 64], x)?)?
+        let total: f64 = 0.0
+        for i in 0..labels.len() { total -= y.as_slice()[i * 10 + labels[i]].ln() }
+        total / labels.len().to_f64()
+    }
+}
+
+test "gradients match central differences" {
+    let p = sample(digits.model.PARAMETERS, 0.6)
+    let x = sample(3 * 64, 2.0)
+    let labels: Vec<u64> = [4, 0, 9]
+    let (g1, gb1, g2, gb2) = provide { blas.Ref } { digits.train.gradients(p, x, labels)? }
+    let all: Vec<f64> = []
+    for v in g1.as_slice() { all.push(v) }
+    for v in gb1.as_slice() { all.push(v) }
+    for v in g2.as_slice() { all.push(v) }
+    for v in gb2.as_slice() { all.push(v) }
+    assert all.len() == digits.model.PARAMETERS
+    let i: u64 = 0
+    while i < p.len() {
+        let keep = p[i]
+        p[i] = keep + 0.000001
+        let up = loss(p, x, labels)?
+        p[i] = keep - 0.000001
+        let down = loss(p, x, labels)?
+        p[i] = keep
+        assert ((up - down) / 0.000002 - all[i]).abs() < 0.0000001
+        i += 37
+    }
+}
+
+test "probabilities sum to one and match the returned digit" {
+    let out: Vec<f64> = Vec.filled(10, 0.0)
+    let digit = digits.web.digits_predict(sample(digits.model.PARAMETERS, 0.6), sample(64, 1.0), mut out)
+    let total: f64 = 0.0
+    for v in out { total += v }
+    assert (total - 1.0).abs() < 0.000000000001
+    assert digit == digits.model.largest(out).to_i32()
+}
+
+test "wrong image size is refused" {
+    let out: Vec<f64> = Vec.filled(10, 0.0)
+    assert digits.web.digits_predict(sample(digits.model.PARAMETERS, 0.6), sample(63, 1.0), mut out) == -1
+}

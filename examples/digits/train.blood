@@ -1,0 +1,143 @@
+namespace digits.train
+
+const TRAIN: u64 = 1437
+const BATCH: u64 = 32
+
+fn next(mut state: u64) -> u64 {
+    state = state ^ (state << 13)
+    state = state ^ (state >> 7)
+    state = state ^ (state << 17)
+    state
+}
+
+fn uniform(mut state: u64) -> f64 { (next(mut state) >> 11).to_f64() / 9007199254740992.0 }
+
+/// Subtract `rate * gradient` from the parameters starting at `at`.
+fn step(mut p: [f64], at: u64, gradient: hematite.Tensor, rate: f64) {
+    let g = gradient.as_slice()
+    for i in 0..g.len() { p[at + i] -= rate * g[i] }
+}
+
+/// Fraction of rows whose most probable class is the label.
+pub fn accuracy(p: [f64], images: [f64], labels: [u64]) -> f64 fails { hematite.Error, blas.Error } {
+    provide { blas.Ref } {
+        let m = digits.model.from_parameters(p)?
+        let x = hematite.View.from_slice([labels.len(), digits.model.PIXELS], images)?
+        let y = digits.model.predict(m, x)?
+        let hits: u64 = 0
+        for i in 0..labels.len() {
+            if digits.model.largest(y.as_slice()[i * 10..i * 10 + 10]) == labels[i] { hits += 1 }
+        }
+        hits.to_f64() / labels.len().to_f64()
+    }
+}
+
+/// Append an image that has been slightly rotated, slanted, stretched and moved.
+/// `amount` scales the distortion. Pixels between source pixels are interpolated.
+fn distorted(image: [f64], mut state: u64, amount: f64, mut out: Vec<f64>) {
+    let turn = (uniform(mut state) - 0.5) * 0.5 * amount
+    let slant = (uniform(mut state) - 0.5) * 0.6 * amount
+    let wide = 1.0 + (uniform(mut state) - 0.5) * 0.6 * amount
+    let tall = 1.0 + (uniform(mut state) - 0.5) * 0.3 * amount
+    let right = (uniform(mut state) - 0.5) * amount
+    let down = (uniform(mut state) - 0.5) * amount
+    for r in 0i64..8 {
+        for c in 0i64..8 {
+            let (y, x) = (r.to_f64() - 3.5, c.to_f64() - 3.5)
+            let sy = (y - turn * x) * tall + 3.5 + down
+            let sx = (x + (turn + slant) * y) * wide + 3.5 + right
+            let (top, left) = (sy.floor(), sx.floor())
+            let (fy, fx) = (sy - top, sx - left)
+            let (i, j) = (top.to_i64(), left.to_i64())
+            out.push(
+                (1.0 - fy) * ((1.0 - fx) * pixel(image, i, j) + fx * pixel(image, i, j + 1))
+                    + fy * ((1.0 - fx) * pixel(image, i + 1, j) + fx * pixel(image, i + 1, j + 1)),
+            )
+        }
+    }
+}
+
+fn pixel(image: [f64], r: i64, c: i64) -> f64 {
+    if r >= 0 && r < 8 && c >= 0 && c < 8 { image[(r * 8 + c).to_u64()] } else { 0.0 }
+}
+
+/// Mini-batch gradient descent on cross-entropy loss.
+pub fn train(images: [f64], labels: [u64], epochs: u64, amount: f64) -> Vec<f64> fails { hematite.Error, blas.Error } {
+    let seed: u64 = 20261230
+    let (n, k, h, c) = (labels.len(), digits.model.PIXELS, digits.model.HIDDEN, digits.model.CLASSES)
+    let p: Vec<f64> = Vec.filled(digits.model.PARAMETERS, 0.0)
+    for i in 0..k * h { p[i] = (uniform(mut seed) - 0.5) * 0.4 }
+    for i in k * h + h..k * h + h + h * c { p[i] = (uniform(mut seed) - 0.5) * 0.4 }
+    provide { blas.Ref } {
+        for epoch in 0..epochs {
+            let rate = 0.2 * (1.0 - 0.9 * epoch.to_f64() / epochs.to_f64())
+            for _ in 0..n / BATCH {
+                let batch: Vec<f64> = []
+                let picked: Vec<u64> = []
+                for _ in 0..BATCH {
+                    let i = next(mut seed) % n
+                    distorted(images[i * k..i * k + k], mut seed, amount, mut batch)
+                    picked.push(labels[i])
+                }
+                let (g1, gb1, g2, gb2) = gradients(p, batch, picked)?
+                step(mut p, 0, g1, rate)
+                step(mut p, k * h, gb1, rate)
+                step(mut p, k * h + h, g2, rate)
+                step(mut p, k * h + h + h * c, gb2, rate)
+            }
+        }
+    }
+    p
+}
+
+/// Mean gradients for the two weight matrices and two bias rows.
+pub fn gradients(p: [f64], batch: [f64], labels: [u64]) -> (hematite.Tensor, hematite.Tensor, hematite.Tensor, hematite.Tensor)
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let m = digits.model.from_parameters(p)?
+    let x = hematite.View.from_slice([labels.len(), digits.model.PIXELS], batch)?
+    let h = digits.model.hidden(m, x)?
+    let error = digits.model.output(m, h.view())?
+    let values = error.as_slice_mut()
+    for i in 0..labels.len() { values[i * 10 + labels[i]] -= 1.0 }
+    let scale = hematite.Tensor.scalar(1.0 / labels.len().to_f64())
+    let e = error.view().mul(scale.view())?
+    let back = e.view().matmul(m.w2.transpose()?)?
+    let slopes = back.as_slice_mut()
+    for i in 0..slopes.len() { if h.as_slice()[i] <= 0.0 { slopes[i] = 0.0 } }
+    (
+        x.transpose()?.matmul(back.view())?,
+        back.view().reduce_axis(0, .Sum)?,
+        h.view().transpose()?.matmul(e.view())?,
+        e.view().reduce_axis(0, .Sum)?,
+    )
+}
+
+/// Parse rows of 64 pixels from 0 to 1 followed by the digit.
+pub fn parse(text: str) -> (Vec<f64>, Vec<u64>) fails { std.Malformed, std.Overflow } {
+    let images: Vec<f64> = []
+    let labels: Vec<u64> = []
+    for line in text.lines() {
+        let i: u64 = 0
+        for field in line.split(",") {
+            if i < 64 { images.push(std.num.parse_f64(field)?) } else { labels.push(std.num.parse_u64(field)?) }
+            i += 1
+        }
+    }
+    (images, labels)
+}
+
+pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host } {
+        let (images, labels) = parse(std.sys.Fs.read_text("examples/digits/data/digits.csv")?)?
+        let cut = TRAIN * 64
+        // Epochs and distortion were chosen on a slice of the training rows, never on the held-out rows.
+        let p = train(images[0..cut], labels[0..TRAIN], 1000, 1.0)?
+        for i in 0..p.len() { p[i] = (p[i] * 10000.0).round() / 10000.0 }
+        let seen = accuracy(p, images[0..cut], labels[0..TRAIN])?
+        let unseen = accuracy(p, images[cut..images.len()], labels[TRAIN..labels.len()])?
+        std.sys.Stdio.write_out("train accuracy $seen\nheld-out accuracy $unseen\n")?
+        let text = ""
+        for i in 0..p.len() { text = if i == 0 { "${p[i]}" } else { "$text,${p[i]}" } }
+        std.sys.write_text("examples/digits/model.csv", "$text\n")?
+    }
+}
