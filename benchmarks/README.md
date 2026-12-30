@@ -3,12 +3,12 @@
 ## v0.2.0
 
 Measured on 2026-12-30 at [943aff0](https://github.com/desboisGIT/hematite/commit/943aff0). Later
-commits up to the release change documentation and tests only. The v0.1 column is the published v0.1.0
+commits up to the release do not change library code. The v0.1 column is the published v0.1.0
 library built and run alongside. Each cell is **median microseconds per call [Q1–Q3]** over nine
 samples, using the [protocol below](#protocol).
 
 **What changed.** Work on columns and transposed arrays takes 0.26 to 0.61 of the v0.1 time,
-except the large transposed copy on Linux at 0.85. Everything else is within 10% of v0.1. The largest
+except the large transposed copy on Linux at 0.85. Everything else is within about 10% of v0.1. The largest
 increase was 10% for reversed addition on the shared macOS machine, whose kernel did not change.
 
 **Where NumPy is more than twice as fast**
@@ -20,7 +20,8 @@ increase was 10% for reversed addition on the shared macOS machine, whose kernel
 - **Default covariance.** 12 to 27 times as long at n = 128, because every pair of columns is a
   compensated product. `covariance_blas` with a native provider took 1.4 to 1.7 times as long.
 - **`exp`.** 4.3 times as long at n = 128 on Linux. Values are computed one at a time.
-- **New results on Linux.** 2.2 times as long at n = 1024 when allocating the output.
+- **Smaller gaps.** Allocating a new result took 2.2 times as long at n = 1024 on Linux. Copying a small
+  transposed array took 2.1 times as long on the M4.
 - **`blas.Ref`.** The portable product took 118 ms at n = 512 on the M4 against 0.6 ms with Accelerate.
   A faster portable kernel is [planned for v0.3](../docs/ROADMAP.md).
 

@@ -323,7 +323,7 @@ remains mandatory.
   The extended run passed 32,772 v0.1 cases, 90,938 scientific cases
   and 15,837 fixed cases. Both providers ran the matrix cases.
 
-## 2026-12-30 · 20:57–21:30 · v0.2 release preparation
+## 2026-12-30 · 20:51–21:01 · v0.2 release preparation
 
 - Merged the cookbook, agent skill and digit demo from main. All 84 tests
   pass on 0.0.28. The 83 present at 943aff0 also passed on macOS arm64 with
