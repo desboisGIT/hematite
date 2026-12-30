@@ -1,17 +1,17 @@
 ---
 name: hematite
-description: Add or use f64 arrays in Blood (.blood) code with the Hematite package. Use when a Blood program needs NumPy-style arrays, matrix multiplication, broadcasting, row or column sums and means, strided slices or a replacement for hand-written f64 matrix loops. Not for f32 or quantized model weights, GPU work, or 2D/3D geometry.
+description: Add or use f64 arrays in Blood (.blood) code with the Hematite package, the closest thing to NumPy for Blood. Use when a Blood program needs arrays, matrix multiplication, broadcasting, elementwise math, masks, argmax, row or column sums and means, variance, covariance or correlation, random arrays, .npy files, strided slices or a replacement for hand-written f64 loops. Not for f32 or quantized model weights, GPU work, or 2D/3D geometry.
 ---
 
 # Hematite
 
-CPU f64 arrays for Blood. CI covers Blood 0.0.28. v0.1.0 also passed local checks
+CPU f64 arrays for Blood. CI covers Blood 0.0.28. v0.2.0 also passed its tests
 on macOS arm64 with 0.0.23, 0.0.25 and 0.0.26. Keep the project's `toolchain` pin.
 
 ## Add it to a project
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.1.0
+blood pkg add github:desboisGIT/hematite@v0.2.0
 blood pkg add blas   # only if you multiply matrices
 ```
 
@@ -50,6 +50,7 @@ pub fn main() fails { hematite.Error, blas.Error } {
 | `service_wiring` needs `blas.Blas` | No BLAS provider in scope | Add `needs { blas.Blas }` to helpers and `provide { blas.Ref }` in `main` |
 | `unhandled_failure` on `blas.Error` | `matmul` has two error types | `fails { hematite.Error, blas.Error }` |
 | `untyped_literal` in `from_vec` | Nested list | Pass one flat row-major list and a shape |
+| `use_after_move` on a view | A list literal such as `[x, y]` takes the views | Write `[a.view(), b.view()]` from the owners |
 | `view_escapes` | Returning a view of a local | Return the `Tensor`, or `to_tensor()` |
 
 Use another package for f32 tensors
@@ -57,14 +58,35 @@ Use another package for f32 tensors
 routines ([blood-numerics](https://github.com/gamenerds/blood-numerics)) or
 2D/3D geometry (`blood pkg add math`).
 
-## Not in v0.1.0
+## Find the call
 
-- No argmax, sort, `sqrt`, `exp`, solvers or matrix printing. Loop over
-  `tensor.as_slice()`, which is row-major.
+`x`, `y` and `limit` are views. Results are new tensors unless noted.
+
+| Need | Call |
+|---|---|
+| Math on every value | `x.sqrt()`, `x.exp()`, `x.log()`, `x.pow(2.0)`, `x.abs()`, `x.clip(0.0, 1.0)?` |
+| Column means that broadcast back | `x.reduce_axis(0, .Mean, .Keep)?` |
+| Spread per column, sample estimate | `x.stddev_axis(0, 1)?`, `x.variance_axis(0, 1)?` |
+| Column covariance or correlation | `x.covariance()?`, `x.correlation()?` |
+| Position of the largest value | `x.argmax()?` gives u64, `x.argmax_axis(1)?` gives `Indices` |
+| Condition, then choose | `x.compare(.Gt, limit)?.where(x, y)?` |
+| Find or replace bad values | `x.is_finite().all()`, `x.is_finite().where(x, y)?` |
+| Join or stack tensors `a`, `b` | `hematite.concatenate([a.view(), b.view()], 0)?`, `hematite.stack([a.view(), b.view()], 0)?` |
+| Ranges and random values | `Tensor.arange(0, 10)?`, `Tensor.linspace(0.0, 1.0, 5)?`, `Tensor.normal([2, 3], mut rng)?` |
+| NumPy file bytes | `Tensor.from_npy(bytes)?`, `x.to_npy()?` |
+
+Math methods return a `Tensor`, so chain through `.view()`:
+`x.abs().view().reduce(.Max)?`. Variance divides by n unless you pass
+`1`. Covariance divides by n - 1.
+
+## Not in v0.2.0
+
+- No f32, sort, solvers, row selection by index or matrix printing. Loop
+  over `tensor.as_slice()`, which is row-major.
 - `Tensor.as_slice()` returns `[f64]`. `View.as_slice()` returns
   `Option<[f64]>`, because a view may not be contiguous.
-- For a covariance matrix, center, multiply by the transpose, then scale by
-  `1 / (n - 1)` with `mul` and `Tensor.scalar`.
+- `covariance()` is accurate but slow for many columns. Use
+  `covariance_blas()` with a native provider when that matters.
 
 ## Choose a representation
 
@@ -78,10 +100,10 @@ routines ([blood-numerics](https://github.com/gamenerds/blood-numerics)) or
 - A view owns metadata only. For independent values use `to_tensor()`.
   For reuse, prepare views outside the loop and pass a separate owner to
   `apply_into` or `matmul_into`. The output shape must match exactly.
-- Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.1.0/docs/API.md) for negative slices, empty groups,
+- Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.2.0/docs/API.md) for negative slices, empty groups,
   reshape failures, signed zero and nonfinite inputs. Propagate typed errors.
 - When replacing hand-written loops, use the tested translations in
   [the cookbook](https://github.com/desboisGIT/hematite/blob/main/docs/COOKBOOK.md) and check its list of cases to leave alone.
-- Start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/v0.1.0/examples/main.blood). Accelerate and OpenBLAS use
-  [a trusted application root](https://github.com/desboisGIT/hematite/blob/v0.1.0/examples/native/main.blood). Preserve the
+- Start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/v0.2.0/examples/main.blood). Accelerate and OpenBLAS use
+  [a trusted application root](https://github.com/desboisGIT/hematite/blob/v0.2.0/examples/native/main.blood). Preserve the
   consumer's FFI policy. Keep the library itself free of FFI.

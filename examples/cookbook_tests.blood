@@ -125,3 +125,30 @@ test "repeatable random start" {
     let b = hematite.Tensor.normal([2, 3], mut second)?
     assert a.as_slice() == b.as_slice()
 }
+
+// Every call in the table of skills/hematite/SKILL.md, so the skill cannot drift from the API.
+test "agent skill calls" {
+    let rng = std.rand.seeded(1)
+    let a = hematite.Tensor.normal([2, 3], mut rng)?
+    let b = hematite.Tensor.zeros([2, 3])?
+    let l = hematite.Tensor.scalar(0.0)
+    let x = a.view()
+    let y = b.view()
+    let limit = l.view()
+    let positive = x.abs()
+    let p = positive.view()
+    assert p.sqrt().shape() == [2, 3] && p.exp().shape() == [2, 3] && p.log().shape() == [2, 3]
+    assert p.pow(2.0).shape() == [2, 3] && p.clip(0.0, 1.0)?.view().reduce(.Max)? <= 1.0
+    assert x.reduce_axis(0, .Mean, .Keep)?.shape() == [1, 3]
+    assert x.stddev_axis(0, 1)?.shape() == [3] && x.variance_axis(0, 1)?.shape() == [3]
+    assert x.covariance()?.shape() == [3, 3] && x.correlation()?.shape() == [3, 3]
+    assert x.argmax()? < 6 && x.argmax_axis(1)?.shape() == [2]
+    let kept = x.compare(.Gt, limit)?.where(x, y)?
+    assert kept.view().reduce(.Min)? >= 0.0
+    assert x.is_finite().all() && x.is_finite().where(x, y)?.as_slice() == a.as_slice()
+    assert hematite.concatenate([a.view(), b.view()], 0)?.shape() == [4, 3]
+    assert hematite.stack([a.view(), b.view()], 0)?.shape() == [2, 2, 3]
+    assert hematite.Tensor.arange(0, 10)?.len() == 10 && hematite.Tensor.linspace(0.0, 1.0, 5)?.as_slice()[1] == 0.25
+    assert hematite.Tensor.from_npy(x.to_npy()?)?.as_slice() == a.as_slice()
+    assert x.abs().view().reduce(.Max)? >= 0.0
+}

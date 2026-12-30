@@ -22,7 +22,7 @@ passing test with the same name in
 | `if x[i] > limit { n += 1 }` | `x.compare(.Gt, limit)?.count_true()` | count values above a limit |
 | `total += x[i]; t[i] = total` | `x.cumsum()?` | running total |
 | pairwise column covariances | `x.covariance()?`, or `covariance_blas()?` for speed | covariance of columns |
-| rows of several arrays pushed into one | `hematite.concatenate([a, b])?` | join rows |
+| rows of several arrays pushed into one | `hematite.concatenate([t.view(), u.view()])?` for tensors `t` and `u` | join rows |
 | parsing or writing `.npy` bytes | `Tensor.from_npy(bytes)?`, `x.to_npy()?` | exchange a NumPy file |
 | softmax over each row | subtract the row maximum, `exp`, divide by the row sum | row probabilities |
 | filling an array from a random generator | `Tensor.normal(shape, mut rng)?` | repeatable random start |

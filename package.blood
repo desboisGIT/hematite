@@ -1,4 +1,4 @@
-/// `hematite`: f64 arrays on the CPU with borrowed strided views, broadcasting,
+/// `hematite`: f64 arrays on the CPU with borrowed strided views, broadcasting, math, statistics,
 /// reductions and matrix multiplication through `blas`. No FFI, no capabilities.
 Package {
     name: "hematite"

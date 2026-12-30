@@ -3,25 +3,33 @@
 [![CI](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml/badge.svg)](https://github.com/desboisGIT/hematite/actions/workflows/ci.yml)
 [API](docs/API.md) · [Cookbook](docs/COOKBOOK.md) · [Examples](examples) · [Benchmarks](benchmarks/README.md) · [Agent skill](skills/hematite/SKILL.md) · [Engineering log](docs/ENGINEERING.md)
 
-Hematite is a CPU tensor library for [Blood](https://github.com/anomalyco/blood).
-Use it to work with double-precision arrays, take strided views of existing
-data and handle invalid shapes as typed errors.
+**Hematite aims to be the numerical foundation of [Blood](https://github.com/anomalyco/blood):
+what NumPy is to Python today, and in time what PyTorch is.**
+
+Today it gives you reliable double-precision arrays: math, statistics, masks, random numbers,
+NumPy files and matrix products, with invalid shapes returned as typed errors. `f32`, faster
+portable products and linear algebra come next, then automatic differentiation and neural
+networks. See [the roadmap](docs/ROADMAP.md).
 
 **[Try the demo](https://desboisgit.github.io/hematite/examples/digits/):** draw a digit and a small neural
 network reads it in your browser. It was [trained and runs in Blood](examples/digits) with Hematite.
 
 - Borrow a buffer or transfer ownership of a `Vec<f64>`. Slice, reverse,
   permute and broadcast without copying values.
+- Apply elementwise math, compare and select with masks, and find positions
+  of extremes. Join arrays, take differences and running totals.
+- Compute variance, covariance and correlation that stay accurate when small
+  differences sit on large values.
+- Draw repeatable random arrays and exchange `.npy` files with NumPy.
 - Use SIMD arithmetic, reuse dense outputs and reduce over signed axes.
   Sums use Neumaier compensation.
 - Multiply vectors, matrices and broadcast batches through Blood's BLAS
   service. Choose portable Blood or native Accelerate / OpenBLAS in the app.
 
-**v0.1 scope** · Blood 0.0.28 is pre-alpha. The library targets f64 CPU
-arrays. GPU, automatic differentiation, other dtypes and NumPy file formats
-are outside this release. For broader scientific routines see
-[blood-numerics](https://github.com/gamenerds/blood-numerics). For FP32
-tensor work see [blood-tensor](https://github.com/0xZKnw/blood-tensor).
+**Scope of v0.2** · Blood 0.0.28 is pre-alpha. Arrays are f64 and live on the CPU.
+`f32`, GPU and automatic differentiation are not here yet. For broader scientific
+routines see [blood-numerics](https://github.com/gamenerds/blood-numerics). For FP32
+tensors see [blood-tensor](https://github.com/0xZKnw/blood-tensor).
 
 ## Install
 
@@ -29,7 +37,7 @@ Use [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28)
 with its matching standard library and Clang 16+. In your Blood package, run
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.1.0
+blood pkg add github:desboisGIT/hematite@v0.2.0
 ```
 
 The core requires no host capabilities or FFI. For the matrix example below,
@@ -93,6 +101,18 @@ The [view example](examples/views.blood) reads two interleaved channels,
 reverses time, subtracts a baseline and handles an incompatible shape.
 All examples build and run in [CI](.github/workflows/ci.yml).
 
+Three complete programs show the library at work:
+
+| Program | What it does |
+|---|---|
+| [Sensors](examples/sensors.blood) | Reads a CSV, skips bad rows, standardizes channels and correlates them |
+| [Decay](examples/decay.blood) | Fits an exponential decay to noisy measurements and reports the error |
+| [Heat](examples/heat.blood) | Simulates heat spreading over a two-dimensional plate |
+
+```sh
+blood run --release examples.sensors.main < examples/data/sensors.csv
+```
+
 ## Evidence and limits
 
 The [test protocol](CONTRIBUTING.md) covers guarded native execution,
@@ -101,10 +121,18 @@ using the original floating-point bits. Matrix results are checked with
 tolerances because providers can round differently.
 
 In the [published runs](benchmarks/README.md), 512×512 products with native
-BLAS were within 10% of NumPy's median on three hosts. Compensated totals
-took about 5–10× as long as NumPy's default sum. Those numbers describe
-the measured cases. See the [raw samples](benchmarks/results) for sizes,
-spread, allocation counts and machine details.
+BLAS were within 10% of NumPy's median on every host. Accuracy has a price.
+On an Apple M4, compensated totals took about 5.6× as long as NumPy's default sum
+and column statistics up to 2.6×. Default covariance took 21× as long at 128
+columns, or 1.7× with `covariance_blas`. Those numbers describe the measured
+cases. See the [raw samples](benchmarks/results) for sizes, spread and machine details.
 
-[Contributing](CONTRIBUTING.md) · [Release criteria](docs/ACCEPTANCE.md) ·
+## Help build it
+
+Most of the work ahead is well suited to coding agents, and every change is checked against
+independent references, so a good pull request is easy to recognize. Pick
+[an open issue](https://github.com/desboisGIT/hematite/issues), comment on it, then point your agent at it with
+[AGENTS.md](AGENTS.md).
+
+[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Release criteria](docs/ACCEPTANCE-v0.2.md) ·
 [MIT license](LICENSE)

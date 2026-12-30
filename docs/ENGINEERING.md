@@ -322,3 +322,22 @@ remains mandatory.
 - All 62 tests passed under AddressSanitizer and the underflow guard.
   The extended run passed 32,772 v0.1 cases, 90,938 scientific cases
   and 15,837 fixed cases. Both providers ran the matrix cases.
+
+## 2026-12-30 · 20:57–21:30 · v0.2 release preparation
+
+- Merged the cookbook, agent skill and digit demo from main. All 84 tests
+  pass on 0.0.28. The 83 present at 943aff0 also passed on macOS arm64 with
+  Blood 0.0.23, 0.0.25 and 0.0.26.
+- Rebuilt digits.wasm against v0.2. It agrees with an independent
+  JavaScript calculation on all 1,797 digits, and retraining reproduces the
+  committed model exactly.
+- A test now runs every call in the agent skill's table. It caught a
+  draft that moved the same views into two joins. Document fresh views from
+  the owners instead.
+- [Hosted CI](https://github.com/desboisGIT/hematite/actions/runs/52838563982)
+  passed. The [report](../benchmarks/README.md) covers three machines.
+  No kernel regressed by more than 10% against v0.1.0.
+- Tried one generic array over f32 and f64 for v0.3. A trait with separate
+  SIMD loops cost nothing measurable for f64 at 2²⁰ elements, 310 µs
+  against 365 µs for the direct call including allocation. Blood has no
+  default type parameters or type aliases, so public type names must change.

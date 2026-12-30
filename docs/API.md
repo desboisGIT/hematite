@@ -95,9 +95,11 @@ with `hematite.broadcast_shape(left, right)?`.
 
 ## Joining arrays
 
-`hematite.concatenate([a, b], axis)?` joins views along an existing axis.
-All other axes must match. `hematite.stack([a, b], axis)?` joins equal
-shapes along a new axis. The axis defaults to 0. Both copy their inputs
+`hematite.concatenate([t.view(), u.view()], axis)?` joins tensors `t` and `u`
+along an existing axis. All other axes must match. `hematite.stack`
+takes the same arguments and joins equal shapes along a new axis. The axis
+defaults to 0. Placing a named view in the list moves it, so take fresh
+views from the owners as shown. Both copy their inputs
 and need at least one. Check every input before allocating the result.
 
 ## Elementwise math
