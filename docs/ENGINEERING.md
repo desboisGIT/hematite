@@ -305,3 +305,20 @@ remains mandatory.
   including reversed input, constant, NaN and infinite columns. Native
   BLAS and blas.Ref both pass. Compare both triangles and the exact
   diagonal in the regression suite.
+
+## 2026-12-30 · 20:43–21:00 · Four-column moments
+
+- Extend the four-column path to variance, standard deviation and the
+  column preparation behind covariance. A block with a nonfinite value
+  or an overflowing difference falls back to the scalar path.
+- A new generated property compares every column's variance and standard
+  deviation bits with the same column computed alone, over padded and
+  reversed inputs and IEEE specials. It passed 4,096 release seeds and
+  failed when one lane product was deliberately perturbed.
+- Paired M4 medians in µs against bcd2933, 36 samples each. Standard
+  deviation 3,668 to 1,305 at 1024² and 45.5 to 18.9 at 128². BLAS
+  covariance at 128² 94 to 66. Compensated covariance 771 to 756, with
+  overlapping quartiles. Its pair loop still dominates.
+- All 62 tests passed under AddressSanitizer and the underflow guard.
+  The extended run passed 32,772 v0.1 cases, 90,938 scientific cases
+  and 15,837 fixed cases. Both providers ran the matrix cases.

@@ -89,3 +89,32 @@ test "BLAS cross products preserve symmetry and use the exact same diagonal" {
         assert e.view().covariance_blas()?.shape().to_vec() == [0, 0]
     }
 }
+
+// Each selected column takes the scalar path, so it is an oracle for the lanes.
+test "four-column moments keep the bits of each scalar column" (seed: u64, mut t: std.Tape) {
+    let m = 1 + t.pick(12)
+    let n = 4 + t.pick(10)
+    let special: Vec<f64> = [0.0, -0.0, 1.0, -3.5, 1e16, 1e16 + 2.0, 1e-300, 1e300, std.f64.MAX, -std.f64.MAX,
+        std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.NAN]
+    let wild = t.pick(2) == 1
+    let data = Vec.with_capacity<f64>(m * (n + 2))
+    for i in 0..m * (n + 2) {
+        let x = (t.pick(2001).to_f64() - 1000.0) / 7.0
+        if wild && t.pick(6) == 0 { x = special[t.pick(special.len())] }
+        data.push(x)
+    }
+    let a = Tensor.from_vec([m, n + 2], move data)?
+    let padded = a.view().slice(1, Slice { start: .Some(1), stop: .Some(-1) })?
+    let v = if t.pick(2) == 1 { padded.slice(0, Slice { step: -1 })? } else { padded }
+    let variances = v.variance_axis(0)?
+    let deviations = v.stddev_axis(0)?
+    for j in 0..n {
+        let c = v.select(1, j.to_i64())?
+        let x = c.variance()?
+        let y = variances.as_slice()[j]
+        assert x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan())
+        let p = c.stddev()?
+        let q = deviations.as_slice()[j]
+        assert p.to_bits() == q.to_bits() || (p.is_nan() && q.is_nan())
+    }
+}

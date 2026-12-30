@@ -127,26 +127,46 @@ priv fn sample(v: View, s: Series, i: u64) -> f64 {
     if s.logical { flat(v, i) } else { v.data[(s.base + s.stride * i.to_i64()).to_u64()] }
 }
 
-// Four independent Neumaier accumulators across columns. Each lane
-// sees exactly the scalar reduction order, even when rows are reversed.
-priv fn column_sums(v: View, g: Groups, op: Reduction, mut data: Vec<f64>) {
+// Four independent Neumaier accumulators. Each lane sees exactly the
+// scalar order, including for views with reversed or repeated rows.
+@derive(Copy)
+priv struct FourSums {
+    total: simd<f64, 4>
+    correction: simd<f64, 4>
+}
+
+priv fn four_sums() -> FourSums {
     let zero = std.simd.f64x4.splat(0.0)
-    let limit = std.simd.f64x4.splat(std.f64.MAX)
+    FourSums { total: zero, correction: zero }
+}
+
+@inline(always)
+priv fn accept_four(mut s: FourSums, x: simd<f64, 4>) {
+    let next = s.total + x
+    let left = std.simd.f64x4.abs(s.total) >= std.simd.f64x4.abs(x)
+    let delta = std.simd.f64x4.select(left, (s.total - next) + x, (x - next) + s.total)
+    let finite = std.simd.f64x4.abs(next) <= std.simd.f64x4.splat(std.f64.MAX)
+    s.correction = s.correction + std.simd.f64x4.select(finite, delta, std.simd.f64x4.splat(0.0))
+    s.total = next
+}
+
+priv fn adjacent_columns(v: View, g: Groups, axis: i64) -> bool {
+    v.rank() == 2 && (axis == 0 || axis == -2) && v.layout.steps[1] == 1
+        && g.size != 0 && g.count >= 4
+}
+
+@inline(always)
+priv fn load_columns(v: View, g: Groups, i: u64, j: u64) -> simd<f64, 4> {
+    let at = v.layout.base + i.to_i64() * g.stride + j.to_i64()
+    std.simd.f64x4.load_slice(v.data, at.to_u64())
+}
+
+priv fn column_sums(v: View, g: Groups, op: Reduction, mut data: Vec<f64>) {
     let j: u64 = 0
     while g.count - j >= 4 {
-        let total = zero
-        let correction = zero
-        for i in 0..g.size {
-            let at = v.layout.base + i.to_i64() * g.stride + j.to_i64()
-            let x = std.simd.f64x4.load_slice(v.data, at.to_u64())
-            let next = total + x
-            let left = std.simd.f64x4.abs(total) >= std.simd.f64x4.abs(x)
-            let delta = std.simd.f64x4.select(left, (total - next) + x, (x - next) + total)
-            let finite = std.simd.f64x4.abs(next) <= limit
-            correction = correction + std.simd.f64x4.select(finite, delta, zero)
-            total = next
-        }
-        let result = total + correction
+        let s = four_sums()
+        for i in 0..g.size { accept_four(mut s, load_columns(v, g, i, j)) }
+        let result = s.total + s.correction
         if op == .Mean { result = result / std.simd.f64x4.splat(g.size.to_f64()) }
         for x in std.simd.f64x4.to_array(result) { data.push(x) }
         j += 4
@@ -158,8 +178,7 @@ pub fn View.reduce_axis(v: View, axis: i64, op: Reduction, dims: Dimensions = .D
     let g = groups(v, axis, dims)?
     if op != .Sum && g.size == 0 && g.count != 0 { fail .EmptyReduction }
     let data = Vec.with_capacity<f64>(g.count)
-    if v.rank() == 2 && (axis == 0 || axis == -2) && v.layout.steps[1] == 1
-        && (op == .Sum || op == .Mean) && g.size != 0 && g.count >= 4 {
+    if adjacent_columns(v, g, axis) && (op == .Sum || op == .Mean) {
         column_sums(v, g, op, mut data)
     }
     for j in data.len()..g.count {

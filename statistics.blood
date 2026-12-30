@@ -48,6 +48,38 @@ priv fn moments(v: View, s: Series) -> Moments {
     m
 }
 
+// Four neighboring columns. If any difference overflows or is nonfinite,
+// defer the whole block to the scalar recentering and classification logic.
+priv fn four_moments(v: View, g: Groups, j: u64) -> Option<[Moments; 4]> {
+    let origin = load_columns(v, g, 0, j)
+    let zero = std.simd.f64x4.splat(0.0)
+    let scale = zero
+    for i in 0..g.size {
+        let d = std.simd.f64x4.abs(load_columns(v, g, i, j) - origin)
+        if !std.simd.boolx4.all(d <= std.simd.f64x4.splat(std.f64.MAX)) { return .None }
+        scale = std.simd.f64x4.max(scale, d)
+    }
+    let denom = std.simd.f64x4.select(scale > zero, scale, std.simd.f64x4.splat(1.0))
+    let acc = four_sums()
+    for i in 0..g.size { accept_four(mut acc, (load_columns(v, g, i, j) - origin) / denom) }
+    let mean = (acc.total + acc.correction) / std.simd.f64x4.splat(g.size.to_f64())
+    let squares = four_sums()
+    for i in 0..g.size {
+        let z = (load_columns(v, g, i, j) - origin) / denom - mean
+        accept_four(mut squares, z * z)
+    }
+    let a = std.simd.f64x4.to_array(origin)
+    let b = std.simd.f64x4.to_array(scale)
+    let c = std.simd.f64x4.to_array(mean)
+    let d = std.simd.f64x4.to_array(squares.total + squares.correction)
+    .Some([
+        Moments { origin: a[0], scale: b[0], mean: c[0], squares: d[0] },
+        Moments { origin: a[1], scale: b[1], mean: c[1], squares: d[1] },
+        Moments { origin: a[2], scale: b[2], mean: c[2], squares: d[2] },
+        Moments { origin: a[3], scale: b[3], mean: c[3], squares: d[3] },
+    ])
+}
+
 priv fn require_samples(count: u64, ddof: u64) fails { Error } {
     if count == 0 { fail .EmptyReduction }
     if ddof >= count { fail .DegreesOfFreedom { count, ddof } }
@@ -60,8 +92,11 @@ priv fn rescale(value: f64, a: f64, b: f64) -> f64 {
 }
 
 priv fn spread(v: View, s: Series, ddof: u64, root: bool) -> f64 {
-    let m = moments(v, s)
-    let q = m.squares / (s.size - ddof).to_f64()
+    spread_value(moments(v, s), s.size - ddof, root)
+}
+
+priv fn spread_value(m: Moments, divisor: u64, root: bool) -> f64 {
+    let q = m.squares / divisor.to_f64()
     if root { m.scale * q.sqrt() } else { rescale(q, m.scale, m.scale) }
 }
 
@@ -80,7 +115,13 @@ priv fn spread_axis(v: View, axis: i64, ddof: u64, dims: Dimensions, root: bool)
     let g = groups(v, axis, dims)?
     if g.count != 0 { require_samples(g.size, ddof)? }
     let data = Vec.with_capacity<f64>(g.count)
-    for i in 0..g.count { data.push(spread(v, group_at(g, v, i), ddof, root)) }
+    if adjacent_columns(v, g, axis) {
+        while g.count - data.len() >= 4 {
+            let .Some(ms) = four_moments(v, g, data.len()) else { break }
+            for m in ms { data.push(spread_value(m, g.size - ddof, root)) }
+        }
+    }
+    for i in data.len()..g.count { data.push(spread(v, group_at(g, v, i), ddof, root)) }
     Tensor { data, dims: g.shape }
 }
 
@@ -108,11 +149,16 @@ priv fn prepare_columns(v: View, ddof: u64) -> Columns fails { Error } {
     let _ = volume([p, p])?
     let info = Vec.with_capacity<Moments>(p)
     let data = Vec.with_capacity<f64>(v.len())
+    if adjacent_columns(v, g, 0) {
+        while p - info.len() >= 4 {
+            let .Some(ms) = four_moments(v, g, info.len()) else { break }
+            for m in ms { info.push(m) }
+        }
+    }
     for i in 0..p {
         let s = group_at(g, v, i)
-        let m = moments(v, s)
-        info.push(m)
-        for k in 0..s.size { data.push(centered(sample(v, s, k), m)) }
+        if i >= info.len() { info.push(moments(v, s)) }
+        for k in 0..s.size { data.push(centered(sample(v, s, k), info[i])) }
     }
     Columns { packed: Tensor { dims: [p, g.size], data }, info }
 }
