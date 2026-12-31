@@ -10,12 +10,14 @@ verify: check programs
 programs: examples compare consumer
 
 # CI runs these parts on separate machines, because Blood already uses every processor. Together they are `make verify`.
-# ci-guard-1 and ci-guard-2 are the two halves of ci-guard, for the machine where it takes longest.
-.PHONY: ci-tests ci-guard ci-guard-1 ci-guard-2 ci-examples ci-compare
-ci-tests: check-docs check-lint check-debug check-release
+# Parts that end in 1 and 2 are the halves of a part, for the machine where it takes longest.
+.PHONY: ci-tests ci-tests-1 ci-tests-2 ci-guard ci-guard-1 ci-guard-2 ci-examples ci-compare
+ci-tests: ci-tests-1 ci-tests-2
+ci-tests-1: check-docs check-lint check-debug
+ci-tests-2: check-release check-seeds check-exp check-log check-sincos
 ci-guard: check-guard
 ci-examples: examples consumer
-ci-compare: compare check-seeds check-exp check-log check-sincos
+ci-compare: compare
 
 TEST_FILES = $(wildcard src/*_tests.blood examples/*_tests.blood examples/*/*_tests.blood)
 SLOW_FILES = src/convolve_tests.blood src/pool_tests.blood examples/digits/digits_tests.blood examples/letters/letters_tests.blood

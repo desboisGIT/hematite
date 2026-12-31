@@ -33,7 +33,13 @@ jobs:
             os: ubuntu-24.04-arm
           - platform: macos-arm64
             os: macos-15
-          # The guarded tests take twice as long here as on the other two, so they run in two halves.
+          # One part takes longest on each of these two, so it runs in two halves. Only five Macs run at once.
+          - platform: macos-arm64
+            os: macos-15
+            part: tests-1
+          - platform: macos-arm64
+            os: macos-15
+            part: tests-2
           - platform: linux-x86_64
             os: ubuntu-24.04
             part: guard-1
@@ -43,6 +49,8 @@ jobs:
         exclude:
           - platform: linux-x86_64
             part: guard
+          - platform: macos-arm64
+            part: tests
     name: ${{ matrix.part }} (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
