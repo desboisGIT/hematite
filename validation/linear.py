@@ -33,6 +33,60 @@ def matrix(rng, m, n, condition):
     return (u * np.geomspace(1, 1 / condition, k)) @ v.T
 
 
+def turned(x):
+    return np.swapaxes(x, -1, -2)
+
+
+def check_stacks(rng, record):
+    """Stacks against the same calls of NumPy. Shapes must be equal, also for empty stacks and matrices."""
+    cases = 0
+    # Leading axes of the matrices and of the right sides. None is a right side with one axis.
+    leads = [((7,), (7,)), ((7,), ()), ((), (7,)), ((7,), None), ((2, 3), (2, 3)), ((2, 1), (3,)), ((3,), (2, 1)),
+             ((2, 1, 3), (4, 1)), ((1,), (5,)), ((0,), (0,)), ((0,), ()), ((), (0,)), ((2, 0), None), ((1,), (0,))]
+    for n in (0, 1, 2, 3, 4, 8, 15, 16, 20, 33):
+        for lead, sides in leads:
+            x = rng.standard_normal((*lead, n, n))
+            a = x @ turned(x) / max(n, 1) + np.eye(n)
+            b = rng.standard_normal(n if sides is None else (*sides, n, 2))
+            if a.ndim == 2 and b.ndim < 3:
+                continue
+            q, r, u, s, vt, solved, inverse, low, values, vectors = probe(a, b)
+            cond = max(1.0, float(np.max(np.linalg.cond(a), initial=1.0))) if n else 1.0
+            size = max(n, 1)
+            scale = size * cond
+            for name, ours, theirs, unit in (
+                    ("stacks: solve vs NumPy", solved, np.linalg.solve(a, b), scale),
+                    ("stacks: inverse vs NumPy", inverse, np.linalg.inv(a), scale),
+                    ("stacks: Cholesky vs NumPy", low, np.linalg.cholesky(a), scale),
+                    ("stacks: eigenvalues vs NumPy", values, np.linalg.eigh(a)[0], scale)):
+                assert ours.shape == theirs.shape, (name, a.shape, b.shape, ours.shape, theirs.shape)
+                record(name, ours - theirs, unit)
+            assert vectors.shape == a.shape
+            record("stacks: eigenvectors", a @ vectors - vectors * values[..., None, :], scale)
+            check_factors(a, q, r, u, s, vt, record, scale)
+            cases += 1
+    for m, n in ((2, 5), (5, 2), (3, 0), (40, 34), (34, 40)):
+        for lead in ((6,), (2, 3), (0,), (2, 0, 1)):
+            a = rng.standard_normal((*lead, m, n))
+            check_factors(a, *probe(a, np.zeros(1)), record, 10 * max(m, n))
+            cases += 1
+    return cases
+
+
+def check_factors(a, q, r, u, s, vt, record, scale):
+    eye = np.eye(min(a.shape[-2:]))
+    assert (q.shape, r.shape) == tuple(x.shape for x in np.linalg.qr(a))
+    if a.shape[-1]:
+        theirs = np.linalg.svd(a, full_matrices=False)
+        assert (u.shape, s.shape, vt.shape) == tuple(x.shape for x in theirs)
+        record("stacks: singular values vs NumPy", s - theirs[1], scale)
+    record("stacks: QR rebuilds", q @ r - a, scale)
+    record("stacks: Q orthonormal", turned(q) @ q - eye, scale)
+    record("stacks: SVD rebuilds", (u * s[..., None, :]) @ vt - a, scale)
+    record("stacks: U orthonormal", turned(u) @ u - eye, scale)
+    record("stacks: V orthonormal", vt @ turned(vt) - eye, scale)
+
+
 def main():
     rng = np.random.default_rng(20261230)
     worst = {}
@@ -69,9 +123,10 @@ def main():
                 record("eigenvalues vs NumPy", values - np.linalg.eigvalsh(sym), size * 2)
                 record("eigenvectors", sym @ vectors - vectors * values, size * 2)
             cases += 1
+    stacks = check_stacks(rng, record)
     for name, value in worst.items():
         print(f"  {name}: {value:.2g}")
-    print(f"linear algebra: {cases} matrices, worst error {max(worst.values()):.2g} units, limit 10")
+    print(f"linear algebra: {cases} matrices and {stacks} stacks, worst error {max(worst.values()):.2g} units, limit 10")
     assert max(worst.values()) <= 10
 
 

@@ -1,0 +1,316 @@
+namespace hematite
+
+// Matrix `at` of a stack, or its vector of results, counted along all leading axes.
+priv fn nth<T: Element + Copy + std.Storable>(v: View<T>, own: u64, at: u64) -> Tensor<T> fails { Error } {
+    let lead = v.rank() - own
+    let layout = Layout { dims: Axes.from_slice(v.shape()[lead..], 0u64), steps: Axes.from_slice(v.strides()[lead..], 0i64), base: v.layout.base, count: 1 }
+    for d in v.shape()[lead..] { layout.count *= d }
+    layout.base = offset_at(v.layout.base, v.shape()[0..lead], v.strides(), at)
+    (View { data: v.data, layout }).to_tensor()
+}
+
+// `lead` and then `own`.
+priv fn with_axes(lead: [u64], own: [u64]) -> Vec<u64> {
+    let out = lead.to_vec()
+    for d in own { out.push(d) }
+    out
+}
+
+priv fn same_part<T: Element + Copy + std.Storable>(all: View<T>, at: u64, one: View<T>) fails { Error } {
+    same_bits(nth(all, one.rank(), at)?.view(), one)
+}
+
+// Every matrix of the stack against a call with that matrix alone. `s` holds positive definite matrices.
+priv fn check_stack<T: Element + Copy + std.Storable>(a: View<T>, s: View<T>) fails { Error } {
+    let lead = a.shape()[0..a.rank() - 2].to_vec()
+    let count = volume(lead)?
+    let m = a.shape()[a.rank() - 2]
+    let n = a.shape()[a.rank() - 1]
+    let k = std.num.min(m, n)
+    let q = a.qr()?
+    let f = a.svd()?
+    assert q.q.shape() == with_axes(lead, [m, k]) && q.r.shape() == with_axes(lead, [k, n])
+    assert f.u.shape() == with_axes(lead, [m, k]) && f.values.shape() == with_axes(lead, [k]) && f.vt.shape() == with_axes(lead, [k, n])
+    let l = s.cholesky()?
+    let e = s.eigen_symmetric()?
+    let i = s.inverse()?
+    assert l.shape() == s.shape() && i.shape() == s.shape() && e.vectors.shape() == s.shape()
+    assert e.values.shape() == s.shape()[0..s.rank() - 1]
+    for at in 0..count {
+        let x = nth(a, 2, at)?
+        let p = x.view().qr()?
+        same_part(q.q.view(), at, p.q.view())?
+        same_part(q.r.view(), at, p.r.view())?
+        let g = x.view().svd()?
+        same_part(f.u.view(), at, g.u.view())?
+        same_part(f.values.view(), at, g.values.view())?
+        same_part(f.vt.view(), at, g.vt.view())?
+        let y = nth(s, 2, at)?
+        same_part(l.view(), at, y.view().cholesky()?.view())?
+        same_part(i.view(), at, y.view().inverse()?.view())?
+        let h = y.view().eigen_symmetric()?
+        same_part(e.values.view(), at, h.values.view())?
+        same_part(e.vectors.view(), at, h.vectors.view())?
+    }
+}
+
+// Every system against a call with its matrix and right side alone, chosen by the rules for leading axes.
+priv fn check_systems<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) fails { Error } {
+    let own = std.num.min(b.rank(), 2)
+    let lead = broadcast_shape(a.shape()[0..a.rank() - 2], b.shape()[0..b.rank() - own])?
+    let x = a.solve(b)?
+    assert x.shape() == with_axes(lead, b.shape()[b.rank() - own..])
+    let each = a.broadcast_to(with_axes(lead, a.shape()[a.rank() - 2..]))?
+    let sides = b.broadcast_to(x.shape())?
+    for at in 0..volume(lead)? {
+        same_part(x.view(), at, nth(each, 2, at)?.view().solve(nth(sides, own, at)?.view())?.view())?
+    }
+}
+
+// Positive definite matrices of n rows: x xᵀ and something on the diagonal.
+priv fn definite(lead: [u64], n: u64, seed: u64) -> Tensor<f64> fails { Error, blas.Error } {
+    let rng = std.rand.seeded(seed)
+    let x = Tensor.normal<f64>(with_axes(lead, [n, n]), mut rng)?
+    times(x.view(), x.view().transpose()?)?.view().add(Tensor.eye<f64>(n)?.view())?
+}
+
+// The same values, but read with every second place, from the end and with two leading axes or the last two exchanged.
+priv fn spread_out(x: View<f64>, axis: u64) -> Tensor<f64> fails { Error } {
+    let shape = x.shape().to_vec()
+    shape[axis] *= 2
+    let out = Tensor.full<f64>(shape, std.f64.NAN)?
+    let inner: u64 = 1
+    for d in shape[axis + 1..] { inner *= d }
+    let n = x.shape()[axis]
+    let data = x.to_tensor().into_vec()
+    for i in 0..data.len() {
+        let place = i / inner % n
+        out.data[i / (n * inner) * (2 * n * inner) + 2 * (n - 1 - place) * inner + i % inner] = data[i]
+    }
+    out
+}
+
+// Undoes `spread_out`, as a view.
+priv fn taken_back(x: View<f64>, axis: u64) -> View<f64> fails { Error } {
+    x.slice(axis.to_i64(), Slice { step: 2 })?.slice(axis.to_i64(), Slice { step: -1 })?
+}
+
+test "stacks give the bits of single calls for generated shapes and strides" (seed: u64, mut t: std.Tape) {
+    let lead: Vec<u64> = []
+    for _ in 0..t.pick(4) { lead.push(1 + t.pick(3)) }
+    let m = 1 + t.pick(9)
+    let n = 1 + t.pick(9)
+    let rng = std.rand.seeded(seed)
+    let a = Tensor.normal<f64>(with_axes(lead, [m, n]), mut rng)?
+    let s = definite(lead, n, seed)?
+    let cols = 1 + t.pick(6)
+    let b = Tensor.normal<f64>(with_axes(lead, [n, cols]), mut rng)?
+    let line = Tensor.normal<f64>([n], mut rng)?
+    check_stack(a.view(), s.view())?
+    check_stack(a.view().convert<f64, f32>().view(), s.view().convert<f64, f32>().view())?
+    check_systems(s.view(), b.view())?
+    check_systems(s.view(), line.view())?
+    check_systems(s.view().convert<f64, f32>().view(), b.view().convert<f64, f32>().view())?
+    // Any axis reversed with gaps that hold NaN, so that a wrong read is refused or seen.
+    let axis = t.pick(a.rank())
+    let (x, y, z) = (spread_out(a.view(), axis)?, spread_out(s.view(), axis)?, spread_out(b.view(), axis)?)
+    let (v, w, c) = (taken_back(x.view(), axis)?, taken_back(y.view(), axis)?, taken_back(z.view(), axis)?)
+    same_bits(v, a.view())
+    check_stack(v, w)?
+    check_stack(v.transpose()?, w.transpose()?)?
+    check_systems(w, c)?
+    // Leading axes in another order.
+    if lead.len() > 1 {
+        let order: Vec<u64> = []
+        for i in 0..a.rank() { order.push(i) }
+        order.swap(0, lead.len() - 1)
+        check_stack(v.permute(order)?, w.permute(order)?)?
+        check_systems(w.permute(order)?, c.permute(order)?)?
+    }
+}
+
+test "leading axes of solve broadcast" (seed: u64, mut t: std.Tape) {
+    let rank = t.pick(4)
+    let left: Vec<u64> = []
+    let right: Vec<u64> = []
+    for _ in 0..rank {
+        let d = 1 + t.pick(3)
+        let way = t.pick(3)
+        left.push(if way == 1 { 1 } else { d })
+        right.push(if way == 2 { 1 } else { d })
+    }
+    // One side may have fewer axes.
+    let cut = t.pick(rank + 1)
+    let n = 1 + t.pick(5)
+    let rng = std.rand.seeded(seed)
+    let short = left[cut..].to_vec()
+    let a = definite(short, n, seed)?
+    let b = Tensor.normal<f64>(with_axes(right, [n, 1 + t.pick(5)]), mut rng)?
+    check_systems(a.view(), b.view())?
+    let c = definite(left, n, seed)?
+    let d = Tensor.normal<f64>(with_axes(right[cut..], [n, 1 + t.pick(5)]), mut rng)?
+    check_systems(c.view(), d.view())?
+}
+
+test "stacks of larger matrices give the bits of single calls" {
+    for n in [15u64, 16, 17, 19, 20, 21, 33, 40] {
+        let rng = std.rand.seeded(n)
+        let a = Tensor.normal<f64>([2, 2, n, n + 1], mut rng)?
+        let s = definite([2, 2], n, n)?
+        check_stack(a.view(), s.view())?
+        check_stack(a.view().transpose()?, s.view().transpose()?)?
+        for cols in [1u64, 5] {
+            // Two right sides for each matrix, and two matrices for each right side.
+            check_systems(s.view().select(0, 0)?, Tensor.normal<f64>([2, 2, n, cols], mut rng)?.view())?
+            check_systems(s.view(), Tensor.normal<f64>([2, 1, n, cols], mut rng)?.view())?
+            // Three right sides in a row for one matrix, then three for the next.
+            let own = Tensor.normal<f64>([2, 1, n, n], mut rng)?
+            check_systems(own.view(), Tensor.normal<f64>([3, n, cols], mut rng)?.view())?
+        }
+        check_systems(s.view(), Tensor.normal<f64>([n], mut rng)?.view())?
+        check_systems(s.view().select(0, 1)?.select(0, 1)?, Tensor.normal<f64>([3, n, 2], mut rng)?.view())?
+    }
+}
+
+test "small matrices give the bits of blood-numerics" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(19)
+    let rng = std.rand.seeded(seed)
+    let a = Tensor.normal<f64>([n, n], mut rng)?.into_vec()
+    // Zeros, equal sizes and very large or small numbers take their own branches.
+    if t.pick(3) == 0 { for i in 0..a.len() { a[i] = a[i].round() } }
+    if t.pick(3) == 0 { stretch(mut a, [-1040i64, -600, 500, 1000][t.pick(4)]) }
+    let cols = 1 + t.pick(6)
+    let b = Tensor.normal<f64>([n, cols], mut rng)?
+    let m = Tensor.from_vec<f64>([n, n], a.clone())?
+    if n < LU_FROM {
+        match try linalg.solve(a, b.as_slice(), n, cols) {
+            .Ok(x) => {
+                same_bits(m.view().solve(b.view())?.view(), View.from_slice<f64>([n, cols], x)?)
+                same_bits(m.view().inverse()?.view(), View.from_slice<f64>([n, n], linalg.inv(a, n) catch { _ => fail Error.Singular })?)
+            },
+            .Err(_) => {
+                assert (try m.view().solve(b.view())) is .Err(.Singular)
+                assert (try m.view().inverse()) is .Err(.Singular)
+            },
+        }
+    }
+    let s = definite([], n, seed)?
+    if t.pick(4) == 0 { s.data[t.pick(n) * (n + 1)] = 0.5 }
+    match try linalg.cholesky(s.as_slice(), n) {
+        .Ok(x) => { same_bits(s.view().cholesky()?.view(), View.from_slice<f64>([n, n], x)?) },
+        .Err(_) => { assert (try s.view().cholesky()) is .Err(.NotPositiveDefinite) },
+    }
+}
+
+test "every matrix of a stack is worked on at its own size" {
+    for n in [3u64, 18, 34] {
+        let rng = std.rand.seeded(n)
+        let sizes = Tensor.from_vec<f64>([4, 1, 1], [1.0e200, 1.0, 1.0e-200, 1.0e30])?
+        let a = Tensor.normal<f64>([4, n, n], mut rng)?.view().mul(sizes.view())?
+        let s = definite([4], n, n)?.view().mul(sizes.view())?
+        check_stack(a.view(), s.view())?
+        check_systems(a.view(), Tensor.normal<f64>([2, 1, n, 2], mut rng)?.view())?
+        check_systems(a.view(), Tensor.normal<f64>([n], mut rng)?.view())?
+    }
+}
+
+test "a pivot whose inverse is infinite gives the bits of blood-numerics" {
+    let data: Vec<f64> = [1.0, 0.0, 0.0, 0.0, 1.0e-310, 1.0, 0.0, 5.0e-311, 2.0]
+    let b = Tensor.from_vec<f64>([3], [1.0, 2.0, 3.0])?
+    let x = Tensor.from_vec<f64>([3, 3], data.clone())?.view().solve(b.view())?
+    let y = linalg.solve(data, b.as_slice(), 3, 1) catch { _ => fail Error.Singular }
+    same_bits(x.view(), View.from_slice<f64>([3], y)?)
+}
+
+test "a right side with one axis is a vector for every matrix, and any other holds matrices" {
+    let a = definite([3], 3, 1)?
+    let line = Tensor.ones<f64>([3])?
+    assert a.view().solve(line.view())?.shape() == [3, 3]
+    let table = Tensor.iota<f64>([3, 3])?
+    // Three columns for each matrix, not one vector for each.
+    assert a.view().solve(table.view())?.shape() == [3, 3, 3]
+    let two = definite([2], 3, 1)?
+    assert (try two.view().solve(Tensor.ones<f64>([2, 3])?.view())) is .Err(.RightSide { expected: 3, actual: 2 })
+    assert (try two.view().solve(Tensor.ones<f64>([2])?.view())) is .Err(.RightSide { expected: 3, actual: 2 })
+    assert (try two.view().solve(Tensor.ones<f64>([3, 3, 1])?.view())) is .Err(.Broadcast { axis: 0, left: 2, right: 3 })
+}
+
+test "one bad matrix refuses the whole stack" {
+    for n in [3u64, 24, 40] {
+        for bad in [0u64, 3, 5] {
+            let s = definite([2, 3], n, 7)?
+            let b = Tensor.ones<f64>([n])?
+            let at = bad * n * n
+            let flat = s.view().to_tensor()
+            for j in 0..n { flat.data[at + (n - 1) * n + j] = 0.0 }
+            assert (try flat.view().solve(b.view())) is .Err(.Singular)
+            assert (try flat.view().inverse()) is .Err(.Singular)
+            assert (try flat.view().cholesky()) is .Err(.NotPositiveDefinite)
+            // Without columns the result is empty, and the matrix still has no inverse.
+            assert (try flat.view().solve(Tensor.zeros<f64>([n, 0])?.view())) is .Err(.Singular)
+            let hole = s.view().to_tensor()
+            hole.data[at + n] = std.f64.INFINITY
+            assert (try hole.view().solve(b.view())) is .Err(.NotFinite)
+            assert (try hole.view().inverse()) is .Err(.NotFinite)
+            assert (try hole.view().cholesky()) is .Err(.NotFinite)
+            assert (try hole.view().eigen_symmetric()) is .Err(.NotFinite)
+            assert (try hole.view().qr()) is .Err(.NotFinite)
+            assert (try hole.view().svd()) is .Err(.NotFinite)
+            // Above the diagonal it is not read.
+            let above = s.view().to_tensor()
+            above.data[at + n - 1] = std.f64.NAN
+            same_bits(above.view().cholesky()?.view(), s.view().cholesky()?.view())
+            same_bits(above.view().eigen_symmetric()?.vectors.view(), s.view().eigen_symmetric()?.vectors.view())
+        }
+    }
+    let wide = Tensor.ones<f64>([2, 2, 3])?
+    assert (try wide.view().inverse()) is .Err(.NotSquare { rows: 2, columns: 3 })
+    assert (try wide.view().cholesky()) is .Err(.NotSquare { rows: 2, columns: 3 })
+    let cube = definite([2], 3, 1)?
+    let line = Tensor.ones<f64>([3])?
+    for v in [cube.view(), line.view()] {
+        assert (try v.determinant()) is .Err(.Rank { .. })
+        assert (try v.least_squares(line.view())) is .Err(.Rank { .. })
+    }
+    assert (try definite([], 3, 1)?.view().least_squares(cube.view())) is .Err(.Rank { expected: 2, actual: 3 })
+    assert (try line.view().inverse()) is .Err(.Rank { expected: 2, actual: 1 })
+    assert (try line.view().qr()) is .Err(.Rank { expected: 2, actual: 1 })
+}
+
+test "empty stacks and stacks of empty matrices keep their shapes and do no work" {
+    // The last one would take forever if its matrices were visited.
+    for lead in [[0u64, 2], [2, 0], [3, 1 << 40]] {
+        let n: u64 = if lead[1] > 2 { 0 } else { 3 }
+        let a = Tensor.zeros<f64>(with_axes(lead, [n, n]))?
+        assert a.view().inverse()?.shape() == a.shape()
+        assert a.view().cholesky()?.shape() == a.shape()
+        let e = a.view().eigen_symmetric()?
+        assert e.values.shape() == with_axes(lead, [n]) && e.vectors.shape() == a.shape()
+        assert a.view().solve(Tensor.zeros<f64>([n])?.view())?.shape() == with_axes(lead, [n])
+        assert a.view().solve(Tensor.zeros<f64>([n, 2])?.view())?.shape() == with_axes(lead, [n, 2])
+        let b = Tensor.zeros<f64>(with_axes(lead, [n, 4]))?
+        let q = b.view().qr()?
+        assert q.q.shape() == with_axes(lead, [n, n]) && q.r.shape() == with_axes(lead, [n, 4])
+        let s = b.view().transpose()?.svd()?
+        assert s.u.shape() == with_axes(lead, [4, n]) && s.values.shape() == with_axes(lead, [n]) && s.vt.shape() == with_axes(lead, [n, n])
+    }
+    // No right sides: a singular matrix is not looked at, but NaN is refused as always.
+    let none = Tensor.zeros<f64>([0, 3, 1])?
+    assert Tensor.ones<f64>([1, 3, 3])?.view().solve(none.view())?.shape() == [0, 3, 1]
+    assert (try Tensor.full<f64>([3, 3], std.f64.NAN)?.view().solve(none.view())) is .Err(.NotFinite)
+    assert definite([2], 3, 1)?.view().solve(Tensor.zeros<f64>([5, 1, 3, 0])?.view())?.shape() == [5, 2, 3, 0]
+}
+
+test "the graph refuses stacks in solve and cholesky, whose gradients need one matrix" {
+    let g = Graph.new<f64>()
+    let one = g.input(definite([], 2, 1)?.view())
+    let cube = g.input(definite([2], 2, 1)?.view())
+    let wide = g.input(Tensor.ones<f64>([2, 3])?.view())
+    let size = g.entries.len()
+    assert (try g.solve(one, cube)) is .Err(.Rank { expected: 2, actual: 3 })
+    assert (try g.solve(cube, one)) is .Err(.Rank { expected: 2, actual: 3 })
+    assert (try g.solve(cube, cube)) is .Err(.Rank { expected: 2, actual: 3 })
+    assert (try g.solve(wide, cube)) is .Err(.NotSquare { rows: 2, columns: 3 })
+    assert (try g.cholesky(cube)) is .Err(.Rank { expected: 2, actual: 3 })
+    assert g.entries.len() == size
+}

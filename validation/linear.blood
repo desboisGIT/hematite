@@ -1,11 +1,30 @@
 // Linear algebra probe. Reads two NPY files, the first preceded by its length as
-// eight little-endian bytes. Writes each result the same way.
+// eight little-endian bytes. Writes each result the same way. When one of them has more than two axes,
+// they are stacks, and square matrices must be positive definite.
 namespace validation.linear
 
 fn put(mut out: Vec<u8>, x: hematite.Tensor<f64>) fails { hematite.Error } {
     let bytes = x.view().to_npy()?
     out.push_u64_le(bytes.len())
     out.push_bytes(bytes)
+}
+
+fn stacks(a: hematite.View<f64>, b: hematite.View<f64>, mut out: Vec<u8>) fails { hematite.Error } {
+    let q = a.qr()?
+    put(mut out, q.q)?
+    put(mut out, q.r)?
+    let s = a.svd()?
+    put(mut out, s.u)?
+    put(mut out, s.values)?
+    put(mut out, s.vt)?
+    if a.shape()[a.rank() - 2] == a.shape()[a.rank() - 1] {
+        put(mut out, a.solve(b)?)?
+        put(mut out, a.inverse()?)?
+        put(mut out, a.cholesky()?)?
+        let e = a.eigen_symmetric()?
+        put(mut out, e.values)?
+        put(mut out, e.vectors)?
+    }
 }
 
 pub fn main() fails { std.sys.IoError, hematite.Error } {
@@ -16,6 +35,11 @@ pub fn main() fails { std.sys.IoError, hematite.Error } {
         let a = hematite.Tensor.from_npy<f64>(bytes[8..split])?
         let b = hematite.Tensor.from_npy<f64>(bytes[split..])?
         let out: Vec<u8> = []
+        if a.rank() > 2 || b.rank() > 2 {
+            stacks(a.view(), b.view(), mut out)?
+            std.sys.Stdio.write_out(out)?
+            return
+        }
         let f = a.view().least_squares(b.view())?
         put(mut out, f.x)?
         put(mut out, f.singular_values)?
