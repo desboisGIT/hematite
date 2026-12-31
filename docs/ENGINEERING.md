@@ -1259,3 +1259,33 @@ No allocation or rollback in the timed loop. The prototype could leave a partial
 write. Use a private result or precheck before exposing writes. The existing
 constructor refused i64, and widening 2^53 + 1 through f64 lost one. Direct
 checked addition preserved it and returned a typed error at i64.MAX + 1.
+
+A second scratch build on `12ba48d` shared `Tensor` and `View`. Removing
+`Element` worked throughout view, join, index and broadcast, and in tensor
+except zeros, ones, iota and eye. It also worked for full_like, Mask.where
+and the reduction layout helpers groups, whole and group_at. In scan,
+sample, sub and zeros_like still required Element. The i64 test covered
+reversal, transpose, reshape, stack, mask selection and checked arithmetic.
+
+Blood rejected duplicate add, sum and reduce_axis methods. Three concrete
+Arithmetic implementations left generic Element callers without add.
+Supertrait syntax failed to parse and a blanket impl gave `bare_param_impl`.
+Separate checked methods passed. A call failing with both Error and
+std.Overflow could not use a single Result with try. The probe used Option
+to test failure. A generic consumer using add, reduce_axis and sum returned
+4.0 in both float types. All 306 tests including the probe passed in dev
+and release, including scalar versus SIMD bit checks.
+
+Apple M4, same compiler, release. Timed allocating View.add on square
+arrays before and after the change. Alternated which binary ran first.
+Discarded two warmup pairs and took the median of 30 pairs. Each process
+reported the best of nine batches of 500 calls at 128 or eight at 1024.
+The first run overlapped other work (after/before 0.972 to 1.010).
+Repeat medians in ns per call:
+
+| Side | Type | Before | After |
+|---|---|---:|---:|
+| 128 | f32 | 1652.5 | 1653 |
+| 128 | f64 | 4117 | 4136 |
+| 1024 | f32 | 166679 | 166585.5 |
+| 1024 | f64 | 284593.5 | 283776 |

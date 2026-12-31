@@ -114,16 +114,35 @@ Cast results with warnings describe this machine only.
 
 ## What the prototype showed
 
-Blood rejected `Tensor.from_vec<i64>` at the `Element` bound. Adding an
-implementation alone would still leave two problems. `wide` and `four`
-go through f64 (P + 1 came back as P), and `row` and `update` cannot fail.
-A separate slice loop with `checked_add` returned P + 2 for (P + 1) + 1
-and reported `std.Overflow` for H + 1.
+Use one `Tensor<T>` and one `View<T>`. A separate integer pair would duplicate
+slicing and copying. In Blood 0.0.28 the storage and layout code worked with
+`T: Copy + std.Storable`. An i64 value of P + 1 survived construction,
+transpose, a reversed slice, copying, reshape and lookup. The same change
+worked for joins, indexing, broadcasting, `full_like` and `Mask.where`.
 
-Keep `Element` for floats. Share shape, stride and broadcast calculations
-with a separate integer owner and view. Give integer methods their own
-fallible signatures and error type. Splitting the public trait would touch
-existing generic callers for little benefit. Leave float signatures, error
-variants, SIMD loops, reduction order and BLAS calls untouched. No integer
-branch belongs in a float loop. Require existing consumer tests, bit tests
-and before/after float timings before accepting an implementation.
+Keep `Element` for float math. Its `wide` and `four` use f64, where P + 1
+became P. Comparisons and scans need integer kernels. Keep the current
+eight-byte shape limit in mind. The looser bound alone also admits larger
+types. Check byte counts for those or restrict storage before shipping.
+
+Use `x.checked_add(y)?`, `x.checked_sum()?` and `x.checked_sum_axis(0)?`
+for integers. All three worked in the prototype. For [P + 1] plus [1]
+we got [P + 2]. H + 1 returned `std.Overflow`. Use a separate
+`mean_axis` returning f64. Decide the final names and error types in review.
+
+Why separate names?
+
+- Blood rejected a second definition of each of `View.add`, `sum` and
+  `reduce_axis`. Float `add` already fails with `hematite.Error`, but its
+  row kernel cannot report overflow. Float `sum` cannot fail at all.
+  `reduce_axis` returns the input type even for means.
+- A shared arithmetic trait worked as a bound only if callers supplied it.
+  Existing code generic over `Element` lost access to `add`. Blood rejected
+  both `trait Element: Arithmetic` and a blanket implementation for every
+  `T: Element`. We found no compatible way to share all three names.
+
+Float signatures for arithmetic, SIMD paths, reduction order and BLAS
+calls stay unchanged. A generic float consumer compiled and ran for both
+types. Release bit tests passed. In [alternating timings](ENGINEERING.md#integer-addition-probe)
+the largest slowdown in the repeat run was 0.5%. Integer means, output
+reuse and the full cost of checking each operation remain untested.
