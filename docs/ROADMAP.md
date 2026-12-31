@@ -66,7 +66,7 @@ what you need today. Hematite's part is gradients for general arrays, statistics
 
 ### v0.7 More kinds of data
 
-- Integer and boolean arrays with written rules for overflow and conversion.
+- Integer and boolean arrays with [proposed rules for overflow and conversion](INTEGERS.md).
 - Sorting, unique values, histograms, quantiles, set operations and `einsum`.
 - `.npz` archives, more `.npy` types, and reading a CSV straight into an array.
 - A page that lists each NumPy call beside its Hematite equivalent.

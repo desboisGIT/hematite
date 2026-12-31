@@ -1241,3 +1241,21 @@ The system Python lacked NumPy. With the Blood project's Python on PATH,
 - **Checks.** The bit tests compare f32 and f64 for six shapes, both transposes, offsets, padding, NaN, infinities, beta 0 and 1, and limits of 0, 1, 2, 3, 4 and the
   largest `u64`. Starting every block at row zero made them fail, and so did leaving out the last row of a block. `make consumer` runs the file in a program that installs Hematite.
 - **Not met.** The issue asked for at most 10% at every size from 1 to 64. At 1 × 1 the extra call costs about 1 ns, up to 19%. Inlining the size check did not help.
+
+### Integer addition probe
+
+2026-12-31, Apple M4, Blood 0.0.28 (#43475fb3), release, one thread.
+For the [integer proposal](INTEGERS.md), three non-inlined loops added one million
+i64 pairs (0 through 999999 plus ones) into a reused slice. Timed one pass with
+`std.perf.now_ns` and read a changing output afterwards. Rotated the starting loop
+each round. Five runs of 30 warmup and 300 measured rounds each, on a shared machine.
+Pooled medians in ms (range of run medians):
+
+- `wrapping_add` 0.199 (0.192 to 0.201).
+- Plain `+` 0.376 (0.371 to 0.380). i64.MAX + 1 trapped in a separate process.
+- `checked_add` with error propagation 0.409 (0.404 to 0.421), 2.06 times wrapping.
+
+No allocation or rollback in the timed loop. The prototype could leave a partial
+write. Use a private result or precheck before exposing writes. The existing
+constructor refused i64, and widening 2^53 + 1 through f64 lost one. Direct
+checked addition preserved it and returned a typed error at i64.MAX + 1.
