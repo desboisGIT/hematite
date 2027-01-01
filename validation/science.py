@@ -149,3 +149,12 @@ def scientific_cases(seed, rounds):
             yield case("quantile", a, np.quantile(x, q), operand(q))
             yield case("quantile_axis", a, np.quantile(x, q, axis=axis, keepdims=keep), operand(q), axis=axis, keep=keep)
         yield case("median", a, np.median(x), check="close")
+
+    # Different values, then many ties with NaN, infinities and both zeros.
+    for _ in range(rounds):
+        rank = 1 + choose(3)
+        shape = [choose(20) for _ in range(rank)]
+        axis = choose(2 * rank) - rank
+        for a in (view(shape), operand(rng.choice(choices, size=shape), rng.permutation(rank).tolist())):
+            yield case("sort", a, np.sort(a[1], axis=axis, kind="stable"), axis=axis)
+            yield case("argsort", a, np.argsort(a[1], axis=axis, kind="stable"), axis=axis, check="uint")

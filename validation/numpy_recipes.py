@@ -75,6 +75,8 @@ def references():
         np.isnan(z),
         np.all(m),
         np.where(m, x, y),
+        np.argsort(x),
+        np.sort(x),
         np.isfinite(z),
         np.argmax(a),
         np.argmin(a),
@@ -200,7 +202,7 @@ def assertions(name, expected):
     checks = [f"assert got.shape() == {list(expected.shape)}"]
     if name.startswith(("random.", "np.random.")):
         checks.append(f"assert got.is_finite().all() == {str(np.isfinite(expected).all()).lower()}")
-    elif expected.dtype == bool or "count" in name:
+    elif expected.dtype == bool or "count" in name or name == "argsort":
         checks.append(f"assert got.as_slice() == {str(expected.ravel().tolist()).lower()}")
     else:
         source = "got.to_tensor()" if name in VIEWS else "got"

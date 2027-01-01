@@ -3727,3 +3727,13 @@ Explicit separators retain empty fields after trimming spaces and tabs around ea
 whitespace-only fields. The space separator still consumes each run of spaces and tabs as one
 separator, so repeated blanks do not become missing columns. Blank and comment-only lines continue
 to be skipped.
+
+## 2027-01-02 · Sorting along an axis
+
+- **The keys of `unique`.** Each value becomes a u64 with the same order, for f32 too, and `sort_u64` sorts one group at a time in a buffer that all
+  groups share. -0 and +0 have one key, so `sort` takes the zeros from the input in their order. Its result is therefore always the values at the
+  positions of `argsort`. NaNs come out as one quiet NaN.
+- **`argsort` sorts pairs** of key and position. The position decides between equal keys, so the order is stable whatever sort Blood uses.
+- **Checks.** Every layout and axis against an insertion sort, and NumPy's `sort` and `argsort` with `kind="stable"`, with ties, NaN, infinities and both
+  zeros.
+- No timings were taken. A u32 key for f32, as `unique` has, is not tried.

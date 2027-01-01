@@ -557,6 +557,13 @@ An empty group returns `.EmptyReduction`.
 `v.diff(axis)?` subtracts each value from the next. `v.cumsum(axis)?` gives
 compensated running totals of the same shape. Both default to the last axis.
 
+`v.sort(axis)?` returns a new array with each group along the axis in rising order, and `v.argsort(axis)?` the positions of those values in
+their group, as `hematite.Indices` of the same shape. Both default to the last axis. The input does not change.
+
+- **NaN** comes last, after +∞, as in NumPy. A NaN in the result of `sort` can have other bits than in the input.
+- **Ties** keep their order, like `kind="stable"` in NumPy. -0 and +0 are equal, so they keep their order too.
+- An empty axis gives an empty result. An array without axes gives `.Axis`.
+
 ## Unique values and sets
 
 These look at all values of an array, whatever its shape, and none of them can fail. Except for `isin`, the result has one axis, smallest value first.

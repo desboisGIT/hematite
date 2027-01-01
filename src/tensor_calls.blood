@@ -29,6 +29,9 @@ pub fn Tensor.argmin<T: Element + Copy + std.Storable>(v: Tensor<T>) -> u64 fail
 /// Like `View.argmin_axis`. Position along the axis of the first minimum, or of the first NaN, for each group.
 pub fn Tensor.argmin_axis<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64, dims: Dimensions = .Drop) -> Indices fails { Error } { v.view().argmin_axis(axis, dims)? }
 
+/// Like `View.argsort`. The positions along the axis that sort each group: smallest value first, NaN last.
+pub fn Tensor.argsort<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64 = -1) -> Indices fails { Error } { v.view().argsort(axis)? }
+
 /// Like `View.asin`. Inverse sine of each element, in radians.
 pub fn Tensor.asin<T: Element + Copy + std.Storable>(v: Tensor<T>) -> Tensor<T> { v.view().asin() }
 
@@ -292,6 +295,9 @@ pub fn Tensor.slice<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64, s
 
 /// Like `View.solve`. Solve a x = b for a square matrix or a stack of them.
 pub fn Tensor.solve<T: Element + Copy + std.Storable>(a: Tensor<T>, b: View<T>) -> Tensor<T> fails { Error } { a.view().solve(b)? }
+
+/// Like `View.sort`. A new array with the values along the axis in rising order, NaN last.
+pub fn Tensor.sort<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64 = -1) -> Tensor<T> fails { Error } { v.view().sort(axis)? }
 
 /// Like `View.sqrt`. Square root of each element.
 pub fn Tensor.sqrt<T: Element + Copy + std.Storable>(v: Tensor<T>) -> Tensor<T> { v.view().sqrt() }
