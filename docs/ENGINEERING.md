@@ -3785,3 +3785,28 @@ function is in the survey. Across 336 cases the median ratio was 0.99 and
 1.01 with the order reversed. Individual times varied by more than 5%.
 For example, taking rows of a 1024 square f64 matrix took twice as long in
 the first run and 0.98 times as long in the repeat.
+
+## 2027-01-02 · Compare and where by row (#36)
+
+Both operations now find each row once. Dense comparisons split by operator.
+Loading both values before a scalar selection still left a branch per value.
+Blocks of 16 gave NEON bit selects and cut f64 scalar `where` from 629 to 167 µs.
+
+Apple M4, one thread, Blood 0.0.30 release and NumPy 2.6.0. Median µs of
+14 samples at 1024 × 1024. We ran 9304d54, NumPy and the new build, then
+reversed the order. The scalar was a rank zero array. The mask repeated a row.
+
+| Operation | f32 before | After | NumPy | f64 before | After | NumPy |
+|---|---:|---:|---:|---:|---:|---:|
+| > array | 4458 | 84 | 233 | 4461 | 161 | 215 |
+| > scalar | 4468 | 50 | 185 | 4447 | 84 | 174 |
+| > row | 4461 | 78 | 234 | 4451 | 131 | 221 |
+| > column | 4463 | 59 | 271 | 4447 | 96 | 330 |
+| > transpose | 4462 | 1649 | 1045 | 4653 | 1826 | 1082 |
+| where arrays | 4213 | 128 | 280 | 4192 | 236 | 302 |
+| where scalar | 4183 | 124 | 274 | 4180 | 167 | 285 |
+| where broadcast mask | 4226 | 134 | 277 | 4206 | 336 | 328 |
+
+At 32 × 32 all cases improved. At 2 × 4 they took 94 to 133 ns, the same
+or less than before. Transposed comparisons still trail NumPy at both larger
+sizes. We did not measure x86-64.
