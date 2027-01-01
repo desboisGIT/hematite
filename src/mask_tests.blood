@@ -133,3 +133,76 @@ test "masks and indices know how many entries they have" {
     assert x.view().argmax_axis(1)?.len() == 2
     assert Tensor.zeros<f64>([0, 3])?.view().is_nan().len() == 0
 }
+
+priv fn check_where_rows<T: Element + Copy + std.Storable>(m: Mask, a: View<T>, b: View<T>) fails { Error } {
+    let result = m.where(a, b)?
+    let dims = broadcast_shape(m.shape(), broadcast_shape(a.shape(), b.shape())?)?
+    assert result.shape().to_vec() == dims
+    let x = a.broadcast_to(dims)?
+    let y = b.broadcast_to(dims)?
+    let layout = dense(m.shape(), m.len())
+    let steps = expand_steps(m.shape(), Axes.view_of(layout.steps), dims)?
+    for i in 0..result.len() {
+        let at = offset_at(0, dims, Axes.view_of(steps), i).to_u64()
+        let want = if m.as_slice()[at] { flat(x, i) } else { flat(y, i) }
+        match (Element.values<T>([want]), Element.values<T>(result.as_slice())) {
+            (.Double(p), .Double(q)) => { assert p[0].to_bits() == q[i].to_bits() }
+            (.Single(p), .Single(q)) => { assert p[0].to_bits() == q[i].to_bits() }
+            _ => { assert false }
+        }
+    }
+}
+
+priv fn check_mask_rows<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) fails { Error } {
+    let dims = broadcast_shape(a.shape(), b.shape())?
+    let x = a.broadcast_to(dims)?
+    let y = b.broadcast_to(dims)?
+    for op in [Comparison.Eq, .Ne, .Lt, .Le, .Gt, .Ge] {
+        let m = a.compare(op, b)?
+        assert m.shape().to_vec() == dims
+        for i in 0..x.len() {
+            let p = Element.wide<T>(flat(x, i))
+            let q = Element.wide<T>(flat(y, i))
+            let want = match op {
+                .Eq => p == q, .Ne => p != q, .Lt => p < q,
+                .Le => p <= q, .Gt => p > q, .Ge => p >= q,
+            }
+            assert m.as_slice()[i] == want
+        }
+        check_where_rows(m, a, b)?
+    }
+}
+
+priv fn generated_mask_rows<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let zero = Tensor.scalar<T>(Element.narrow<T>(0.0))
+    let special: [f64; 5] = [-0.0, 0.0, std.f64.INFINITY, -std.f64.INFINITY, std.f64.NAN]
+    check_mask_rows(zero.view(), zero.view())?
+    for n in 0..34u64 {
+        let a = random_bits<T>([3, n], mut t)?
+        let b = random_bits<T>([3, 2 * n + 1], mut t)?
+        for i in 0..std.num.min(a.len(), special.len()) { a.data[i] = Element.narrow<T>(special[i]) }
+        let x = a.view()
+        let y = b.view().slice(1, Slice { start: .Some(1), step: 2 })?
+        let row = x.select(0, 1)?
+        let col = b.view().slice(1, Slice { stop: .Some(1) })?
+        let dense_row = b.view().select(0, 2)?.slice(0, Slice { start: .Some(1), stop: .Some(1 + n.to_i64()) })?
+        check_mask_rows(row, dense_row)?
+        check_mask_rows(row, zero.view())?
+        check_mask_rows(zero.view(), row)?
+        check_mask_rows(x, x)?
+        check_mask_rows(x, dense_row)?
+        check_mask_rows(dense_row, x)?
+        check_mask_rows(col, x)?
+        check_mask_rows(x, col)?
+        check_mask_rows(y, x.slice(1, Slice { step: -1 })?)?
+        check_mask_rows(x.transpose()?, y.transpose()?)?
+        check_where_rows(row.compare(.Gt, zero.view())?, x, x.slice(0, Slice { step: -1 })?)?
+        check_where_rows(col.compare(.Lt, zero.view())?, y, x)?
+        check_where_rows(x.compare(.Ne, y)?, zero.view(), zero.view())?
+    }
+}
+
+test "compare and where match individual values and bits across rows and tails" (seed: u64, mut t: std.Tape) {
+    generated_mask_rows<f32>(mut t)?
+    generated_mask_rows<f64>(mut t)?
+}

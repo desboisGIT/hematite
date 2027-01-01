@@ -3786,6 +3786,60 @@ function is in the survey. Across 336 cases the median ratio was 0.99 and
 For example, taking rows of a 1024 square f64 matrix took twice as long in
 the first run and 0.98 times as long in the repeat.
 
+## 2027-01-02 · Compare and where by row (#36)
+
+Both operations now find each row once. Dense comparisons split by operator.
+Loading both values before a scalar selection still left a branch per value.
+Blocks of 16 gave NEON bit selects and cut f64 scalar `where` from 629 to 167 µs.
+
+Apple M4, one thread, Blood 0.0.30 release and NumPy 2.6.0. Median µs of
+14 samples at 1024 × 1024. We ran 9304d54, NumPy and the new build, then
+reversed the order. The scalar was a rank zero array. The mask repeated a row.
+
+| Operation | f32 before | After | NumPy | f64 before | After | NumPy |
+|---|---:|---:|---:|---:|---:|---:|
+| > array | 4458 | 84 | 233 | 4461 | 161 | 215 |
+| > scalar | 4468 | 50 | 185 | 4447 | 84 | 174 |
+| > row | 4461 | 78 | 234 | 4451 | 131 | 221 |
+| > column | 4463 | 59 | 271 | 4447 | 96 | 330 |
+| > transpose | 4462 | 1649 | 1045 | 4653 | 1826 | 1082 |
+| where arrays | 4213 | 128 | 280 | 4192 | 236 | 302 |
+| where scalar | 4183 | 124 | 274 | 4180 | 167 | 285 |
+| where broadcast mask | 4226 | 134 | 277 | 4206 | 336 | 328 |
+
+At 32 × 32 all cases improved. At 2 × 4 they took 94 to 133 ns, the same
+or less than before. Transposed comparisons still trail NumPy at both larger
+sizes. We did not measure x86-64.
+
+## 2027-01-02 · Copy and fill whole rows (#37)
+
+Joins append dense blocks straight into reserved space. Other layouts need
+one offset per row. A stack on the last axis interleaves those rows.
+Assignment checks the strides after broadcasting. A repeated value fills
+a row. A separate path for columns did not help. Reusing the sliced view
+instead of cloning each layout cut a two-value column fill from 85 to 56 ns.
+
+Apple M4, one thread, Blood 0.0.30 release and NumPy 2.6.0. Median µs of
+18 samples, reversing the order each round. Each input is 1024 × 1024.
+Joins use two inputs. Step two skips alternate columns on both sides.
+
+| Call | f32 before | After | NumPy | f64 before | After | NumPy |
+|---|---:|---:|---:|---:|---:|---:|
+| Assign dense | 57.7 | 57.5 | 58.0 | 131 | 127 | 121 |
+| Assign step two | 1660 | 477 | 136 | 1664 | 476 | 168 |
+| Assign transpose | 3439 | 942 | 841 | 3466 | 1057 | 864 |
+| Assign scalar | 3379 | 44 | 35 | 3382 | 113 | 112 |
+| Fill all | 1443 | 46 | 37 | 1440 | 113 | 112 |
+| Fill column | 2.78 | 2.73 | 2.96 | 3.44 | 3.42 | 3.31 |
+| Concatenate 0 | 4458 | 126 | 126 | 4507 | 339 | 343 |
+| Concatenate 1 | 4482 | 135 | 383 | 4471 | 311 | 833 |
+| Stack 0 | 4460 | 126 | 109 | 4460 | 341 | 307 |
+| Stack 1 | 4472 | 138 | 327 | 4473 | 293 | 816 |
+
+All medians also improved at 2 × 4 and 32 × 32. Step two in f32 still
+took 3.5 times NumPy's time on the large array. Generated tests compare
+each path with single values, including NaN payloads.
+
 ## 2027-01-02 · SIMD for abs, sqrt and clip (#39)
 
 Process 16 values at a time, two f32 vectors or four f64 vectors. Gather strided rows in blocks.
