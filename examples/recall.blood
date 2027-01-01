@@ -48,8 +48,8 @@ pub fn initial<T: hematite.Element + Copy + std.Storable>(width: u64, mut rng: s
         out.push(hematite.NamedTensor { name: name.clone(), value: hematite.Tensor.normal<T>([rows, width], mut rng)? })
     }
     for name in ["queries", "keys", "values", "join"] {
-        let value = hematite.Tensor.normal<f64>([width, HEADS, width / HEADS], mut rng)?.view().scale(size)?
-        out.push(hematite.NamedTensor { name: name.clone(), value: value.view().convert<f64, T>() })
+        let value = hematite.Tensor.normal<f64>([width, HEADS, width / HEADS], mut rng)?.scale(size)?
+        out.push(hematite.NamedTensor { name: name.clone(), value: value.convert<f64, T>() })
     }
     out.push(hematite.NamedTensor { name: "output", value: hematite.Tensor.zeros<T>([width, DIGITS])? })
     out

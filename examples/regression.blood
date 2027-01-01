@@ -33,19 +33,19 @@ pub fn main() fails {
         let design = all.to_tensor()
         design.fill([hematite.Slice {}, hematite.Slice { start: .Some(-1) }], 1.0)?
 
-        let fit = design.view().least_squares(y.view())?
+        let fit = design.least_squares(y.view())?
         if fit.rank < terms { fail Refusal.Collinear }
-        let left = y.view().sub(design.view().matmul(fit.x.view())?.view())?
-        let unexplained = left.view().mul(left.view())?.view().sum()
+        let left = y.sub(design.matmul(fit.x.view())?.view())?
+        let unexplained = left.mul(left.view())?.sum()
         let variance = unexplained / (rows - terms).to_f64()
 
         // (XᵀX)⁻¹ = R⁻¹ R⁻ᵀ, so its diagonal holds the squared row lengths of R⁻¹.
-        let r = design.view().qr()?.r
-        let w = r.view().inverse()?
-        let scale = w.view().mul(w.view())?.view().reduce_axis(1, .Sum)?
-        let errors = scale.view().mul(hematite.Tensor.scalar<f64>(variance).view())?.view().sqrt()
+        let r = design.qr()?.r
+        let w = r.inverse()?
+        let scale = w.mul(w.view())?.reduce_axis(1, .Sum)?
+        let errors = scale.mul(hematite.Tensor.scalar<f64>(variance).view())?.sqrt()
 
-        let total = y.view().variance()? * rows.to_f64()
+        let total = y.variance()? * rows.to_f64()
         let names = table.names
         let outcome = names.pop() ?? ""
         names.push("intercept")

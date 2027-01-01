@@ -2,7 +2,7 @@ namespace examples.predict
 
 /// Predictions x * w + bias, for x of shape [rows, features] and w of shape [features].
 fn predict(x: hematite.View<f64>, w: hematite.View<f64>, bias: f64) -> hematite.Tensor<f64> needs { blas.Blas } fails { hematite.Error, blas.Error } {
-    x.matmul(w)?.view().shift(bias)?
+    x.matmul(w)?.shift(bias)?
 }
 
 pub fn main() fails { hematite.Error, blas.Error } {

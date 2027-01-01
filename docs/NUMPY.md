@@ -126,7 +126,7 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 76 | `np.sign(x)` | `x.sign()` | Returns -1, 0 or 1; NaN stays NaN. |
 | 79 | `np.deg2rad(a)` | `a.scale(std.f64.PI / 180.0)?` | Scale degrees by a scalar. Rounding can differ. |
 | 84 | `np.minimum(a, b)` | `a.minimum(b)?` | Propagates NaN. Prefers -0 over +0. |
-| 89 | `np.log10(a)` | `a.log().view().scale(1.0 / 10.0f64.ln())?` | Two passes. Rounding can differ. |
+| 89 | `np.log10(a)` | `a.log().scale(1.0 / 10.0f64.ln())?` | Two passes. Rounding can differ. |
 | 90 | `np.hypot(a, b)` | `a.hypot(b)?` | Shapes broadcast. Uses scaled computation to avoid intermediate overflow. |
 | 97 | `np.divide(a, b)` | `a.div(b)?` | Same element type. Division by zero gives infinity or NaN without a warning. |
 | 99 | `np.square(a)` | `a.mul(a)?` | Multiplies in the input type. |

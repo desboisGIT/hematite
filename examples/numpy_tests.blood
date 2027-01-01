@@ -198,14 +198,14 @@ test "numpy random.randn" {
     let rng = std.rand.seeded(7)
     let got = hematite.Tensor.normal<f64>([2, 3], mut rng)?
     assert got.shape() == [2, 3]
-    assert got.view().is_finite().all() == true
+    assert got.is_finite().all() == true
 }
 
 test "numpy random.normal" {
     let rng = std.rand.seeded(7)
     let got = hematite.Tensor.normal<f64>([2, 3], mut rng)?
     assert got.shape() == [2, 3]
-    assert got.view().is_finite().all() == true
+    assert got.is_finite().all() == true
 }
 
 test "numpy ascontiguousarray" {
@@ -238,7 +238,7 @@ test "numpy np.random.permutation(a)" {
     let rng = std.rand.seeded(7)
     let got = a.take(0, hematite.permutation(2, mut rng)?)?
     assert got.shape() == [2, 2]
-    assert got.view().is_finite().all() == true
+    assert got.is_finite().all() == true
 }
 
 test "numpy np.random.choice(x, 5)" {
@@ -247,7 +247,7 @@ test "numpy np.random.choice(x, 5)" {
     let rng = std.rand.seeded(7)
     let got = x.take(0, hematite.choice(2, 5, .Allow, mut rng)?)?
     assert got.shape() == [5]
-    assert got.view().is_finite().all() == true
+    assert got.is_finite().all() == true
 }
 
 test "numpy np.random.choice(x, 5, p=y / y.sum())" {
@@ -258,42 +258,42 @@ test "numpy np.random.choice(x, 5, p=y / y.sum())" {
     let rng = std.rand.seeded(7)
     let got = x.take(0, hematite.weighted_choice(y, 5, .Allow, mut rng)?)?
     assert got.shape() == [5]
-    assert got.view().is_finite().all() == true
+    assert got.is_finite().all() == true
 }
 
 test "numpy np.random.randint(0, 9, (2, 3))" {
     let rng = std.rand.seeded(7)
     let got = hematite.Tensor.integers<f64>([2, 3], 0, 9, mut rng)?
     assert got.shape() == [2, 3]
-    assert got.view().is_finite().all() == true
+    assert got.is_finite().all() == true
 }
 
 test "numpy np.random.exponential(2., (2, 3))" {
     let rng = std.rand.seeded(7)
     let got = hematite.Tensor.exponential<f64>([2, 3], 2.0, mut rng)?
     assert got.shape() == [2, 3]
-    assert got.view().is_finite().all() == true
+    assert got.is_finite().all() == true
 }
 
 test "numpy np.random.gamma(3., 2., (2, 3))" {
     let rng = std.rand.seeded(7)
     let got = hematite.Tensor.gamma<f64>([2, 3], 3.0, 2.0, mut rng)?
     assert got.shape() == [2, 3]
-    assert got.view().is_finite().all() == true
+    assert got.is_finite().all() == true
 }
 
 test "numpy np.random.poisson(4., (2, 3))" {
     let rng = std.rand.seeded(7)
     let got = hematite.Tensor.poisson<f64>([2, 3], 4.0, mut rng)?
     assert got.shape() == [2, 3]
-    assert got.view().is_finite().all() == true
+    assert got.is_finite().all() == true
 }
 
 test "numpy np.random.binomial(9, 0.5, (2, 3))" {
     let rng = std.rand.seeded(7)
     let got = hematite.Tensor.binomial<f64>([2, 3], 9, 0.5, mut rng)?
     assert got.shape() == [2, 3]
-    assert got.view().is_finite().all() == true
+    assert got.is_finite().all() == true
 }
 
 test "numpy full_like" {
@@ -314,7 +314,7 @@ test "numpy atleast_1d" {
 
 test "numpy squeeze" {
     let p = hematite.Tensor.from_vec<f64>([2], [-2.0, 1.0])?
-    let c = p.view().expand_dims(1)?
+    let c = p.expand_dims(1)?
     let got = c.squeeze()
     assert got.shape() == [2]
     close(got.to_tensor().as_slice(), [-2.0, 1.0])
@@ -563,7 +563,7 @@ test "numpy minimum" {
 test "numpy log10" {
     let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
     let a = t.view()
-    let got = a.log().view().scale(1.0 / 10.0f64.ln())?
+    let got = a.log().scale(1.0 / 10.0f64.ln())?
     assert got.shape() == [2, 2]
     close(got.as_slice(), [0.602059991328, 0.0, 0.0, 0.4771212547197])
 }

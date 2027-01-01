@@ -24,13 +24,13 @@ priv struct Point {
 priv fn evaluate(t: hematite.View<f64>, y: hematite.View<f64>, rate: f64) -> Point
     fails { hematite.Error, examples.table.Problem } {
     let k = hematite.Tensor.scalar<f64>(-rate)
-    let e = t.mul(k.view())?.view().exp()
-    let amplitude = y.mul(e.view())?.view().sum() / e.view().pow(2.0).view().sum()
+    let e = t.mul(k.view())?.exp()
+    let amplitude = y.mul(e.view())?.sum() / e.pow(2.0).sum()
     let scale = hematite.Tensor.scalar<f64>(amplitude)
-    let model = e.view().mul(scale.view())?
+    let model = e.mul(scale.view())?
     let residual = y.sub(model.view())?
-    let slope = t.mul(model.view())?.view().mul(residual.view())?.view().sum()
-    let error = residual.view().pow(2.0).view().reduce(.Mean)?.sqrt()
+    let slope = t.mul(model.view())?.mul(residual.view())?.sum()
+    let error = residual.pow(2.0).reduce(.Mean)?.sqrt()
     if !slope.is_finite() || !error.is_finite() || amplitude <= 0.0 { fail examples.table.Problem.InvalidData }
     Point { amplitude, slope, error }
 }
@@ -39,8 +39,8 @@ pub fn main() fails { std.sys.IoError, std.Malformed, csv.Error, hematite.Error,
     provide { std.sys.Host } {
         let table = examples.table.read()?
         if table.names.len() != 2 { fail examples.table.Problem.WrongWidth }
-        let t = table.values.view().select(1, 0)?
-        let y = table.values.view().select(1, 1)?
+        let t = table.values.select(1, 0)?
+        let y = table.values.select(1, 1)?
         if t.reduce(.Min)? != 0.0 || t.reduce(.Max)? <= 0.0 || y.reduce(.Min)? <= 0.0 {
             fail examples.table.Problem.InvalidData
         }

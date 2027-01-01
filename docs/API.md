@@ -4,9 +4,22 @@
 
 The package exports two kinds of array. `hematite.Tensor` owns dense
 row-major values. `hematite.View` borrows values and owns the metadata
-needed to address them. Numerical operations are methods on a view. For
-example, `x.view().sub(means.view())?` creates a new tensor. Both inputs
-remain available.
+needed to address them.
+
+Every `View` method that reads an array also works on `Tensor`.
+For example, `phase.cos().scale(-0.5)?.shift(0.5)?` has the same bits and
+errors as calling each method on an explicit view. The call borrows the
+elements. It makes no extra copy. Other array arguments still take views,
+as in `x.sub(means.view())?`. Both inputs remain available.
+
+A slice, selection or transpose borrows the tensor. Save the tensor first
+if you need to keep the view. You can use `phase.cos().select(0, 0)?.sum()`
+in one expression. Keep these distinctions in mind:
+
+- `Tensor.reshape` changes the owner. Use `x.view().reshape(shape)?` for a borrowed result.
+- `Tensor.as_slice` always returns a slice. A view may be strided, so its result is optional.
+- `Tensor.strides` returns a `Vec<i64>`. Only a view stores strides to borrow.
+- `View.from_slice` constructs a view and has no receiver.
 
 Run `blood map --sig 'hematite.*'` to see the signatures in the version
 you installed. The [centered Gram matrix](../examples/main.blood),
@@ -66,7 +79,7 @@ Each call takes your own `std.rand` stream. The same seed gives the same bits on
 ```blood
 let rng = std.rand.seeded(7)
 let order = hematite.permutation(rows, mut rng)?
-let batch = x.view().take(0, order[0..32])?
+let batch = x.take(0, order[0..32])?
 ```
 
 Orders and picks are a `Vec<i64>` of positions, which `take` and `cross_entropy` read directly.
@@ -254,7 +267,7 @@ let loss = scores.cross_entropy([2, 0, -1])?
 `x.conv2d(filters, stride, padding)?` slides filters over a batch of images. `stride` is 1 and `padding` is 0 unless you give them.
 
 ```blood
-let y = x.view().conv2d(filters.view(), 1, 1)?
+let y = x.conv2d(filters.view(), 1, 1)?
 ```
 
 | Array | Shape |
@@ -279,8 +292,8 @@ let y = x.view().conv2d(filters.view(), 1, 1)?
 with its mean. Without a stride the squares lie side by side.
 
 ```blood
-let half = images.view().max_pool2d(2)?
-let dense = images.view().mean_pool2d(3, .Some(1))?
+let half = images.max_pool2d(2)?
+let dense = images.mean_pool2d(3, .Some(1))?
 ```
 
 - Images are `[batch, channels, height, width]`. The result is `[batch, channels, down, across]`, with `down = (height - size) / stride + 1`
@@ -362,7 +375,7 @@ With fewer than 64 values they add in order with compensation.
   about n / 16 × 2^-53 times the sum of the absolute values. That is far below the last digit of an f32, unless the values cancel almost
   completely: with a million values, the absolute sum must be several thousand times the result before this error can reach half a unit in
   the last digit of an f32.
-  For such data, use `v.convert<f32, f64>().view().sum()`, which is compensated.
+  For such data, use `v.convert<f32, f64>().sum()`, which is compensated.
 
 ### Without NaN
 
@@ -593,7 +606,7 @@ Blood has no complex numbers, so they come as two tensors of the same shape in a
 
 ```blood
 let z = x.rfft()?
-let strength = z.re.view().hypot(z.im.view())?
+let strength = z.re.hypot(z.im.view())?
 let hertz = Tensor.rfftfreq<f64>(n, 0.01)?
 let back = z.irfft(n)?
 ```

@@ -4,7 +4,7 @@ const BATCH: u64 = 64
 
 fn he(shape: [u64], inputs: f64, mut rng: std.rand.Rng) -> hematite.Tensor<f32> fails { hematite.Error } {
     let scale = hematite.Tensor.scalar<f32>((2.0 / inputs).sqrt().to_f32())
-    hematite.Tensor.normal<f32>(shape, mut rng)?.view().mul(scale.view())?
+    hematite.Tensor.normal<f32>(shape, mut rng)?.mul(scale.view())?
 }
 
 fn initial(seed: u64) -> Vec<hematite.NamedTensor<f32>> fails { hematite.Error } {
@@ -69,8 +69,8 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed
         let ns = train(mut weights, pixels, labels[0..cut], epochs)?
         std.sys.Fs.write("$dir/model.safetensors", hematite.to_safetensors(weights)?)?
         let y = images.model.predict(weights, images.model.batch(pixels, cut, labels.len())?)?
-        std.sys.Fs.write("$dir/scores.npy", y.view().to_npy()?)?
-        let guesses = y.view().argmax_axis(1)?
+        std.sys.Fs.write("$dir/scores.npy", y.to_npy()?)?
+        let guesses = y.argmax_axis(1)?
         let hits: u64 = 0
         for i in 0..labels.len() - cut {
             if guesses.as_slice()[i].to_i64() == labels[cut + i] { hits += 1 }

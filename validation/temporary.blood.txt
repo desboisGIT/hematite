@@ -1,0 +1,5 @@
+namespace consumer
+
+pub fn invalid(x: hematite.Tensor<f64>) -> hematite.View<f64> fails { hematite.Error } {
+    x.cos().slice(0, hematite.Slice { step: -1 })?
+}

@@ -18,9 +18,9 @@ fn constant<T: hematite.Element + Copy + std.Storable>(x: f64) -> hematite.Tenso
 pub fn create<T: hematite.Element + Copy + std.Storable>(inputs: u64, hidden: u64, classes: u64, mut rng: std.rand.Rng) -> Network<T> fails { hematite.Error } {
     let small = constant<T>(0.1)
     Network {
-        w1: hematite.Tensor.normal<T>([inputs, hidden], mut rng)?.view().mul(small.view())?
+        w1: hematite.Tensor.normal<T>([inputs, hidden], mut rng)?.mul(small.view())?
         b1: hematite.Tensor.zeros<T>([1, hidden])?
-        w2: hematite.Tensor.normal<T>([hidden, classes], mut rng)?.view().mul(small.view())?
+        w2: hematite.Tensor.normal<T>([hidden, classes], mut rng)?.mul(small.view())?
         b2: hematite.Tensor.zeros<T>([1, classes])?
     }
 }
@@ -29,9 +29,9 @@ pub fn create<T: hematite.Element + Copy + std.Storable>(inputs: u64, hidden: u6
 fn scores<T: hematite.Element + Copy + std.Storable>(n: Network<T>, x: hematite.View<T>) -> hematite.Tensor<T>
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
     let zero = constant<T>(0.0)
-    let z = x.matmul(n.w1.view())?.view().add(n.b1.view())?
-    let h = z.view().compare(.Gt, zero.view())?.where(z.view(), zero.view())?
-    h.view().matmul(n.w2.view())?.view().add(n.b2.view())?
+    let z = x.matmul(n.w1.view())?.add(n.b1.view())?
+    let h = z.compare(.Gt, zero.view())?.where(z.view(), zero.view())?
+    h.matmul(n.w2.view())?.add(n.b2.view())?
 }
 
 /// Class probabilities, one row for each row of x.
@@ -40,15 +40,15 @@ pub fn predict<T: hematite.Element + Copy + std.Storable>(n: Network<T>, x: hema
 
 fn softmax<T: hematite.Element + Copy + std.Storable>(scores: hematite.View<T>) -> hematite.Tensor<T> fails { hematite.Error } {
     let top = scores.reduce_axis(1, .Max, .Keep)?
-    let odds = scores.sub(top.view())?.view().exp()
-    let total = odds.view().reduce_axis(1, .Sum, .Keep)?
-    odds.view().div(total.view())?
+    let odds = scores.sub(top.view())?.exp()
+    let total = odds.reduce_axis(1, .Sum, .Keep)?
+    odds.div(total.view())?
 }
 
 /// Mean cross-entropy, given the class of each row.
 pub fn loss<T: hematite.Element + Copy + std.Storable>(n: Network<T>, x: hematite.View<T>, classes: [i64]) -> T
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
-    scores(n, x)?.view().cross_entropy(classes)?
+    scores(n, x)?.cross_entropy(classes)?
 }
 
 /// Gradient of the mean cross-entropy for every parameter.
@@ -74,18 +74,18 @@ pub fn gradient<T: hematite.Element + Copy + std.Storable>(n: Network<T>, x: hem
 fn manual_gradient<T: hematite.Element + Copy + std.Storable>(n: Network<T>, x: hematite.View<T>, target: hematite.View<T>) -> Network<T>
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
     let zero = constant<T>(0.0)
-    let z = x.matmul(n.w1.view())?.view().add(n.b1.view())?
-    let active = z.view().compare(.Gt, zero.view())?
+    let z = x.matmul(n.w1.view())?.add(n.b1.view())?
+    let active = z.compare(.Gt, zero.view())?
     let h = active.where(z.view(), zero.view())?
-    let p = softmax(h.view().matmul(n.w2.view())?.view().add(n.b2.view())?.view())?
+    let p = softmax(h.matmul(n.w2.view())?.add(n.b2.view())?.view())?
     let rows = constant<T>(x.shape()[0].to_f64())
-    let error = p.view().sub(target)?.view().div(rows.view())?
-    let back = active.where(error.view().matmul(n.w2.view().transpose()?)?.view(), zero.view())?
+    let error = p.sub(target)?.div(rows.view())?
+    let back = active.where(error.matmul(n.w2.transpose()?)?.view(), zero.view())?
     Network {
         w1: x.transpose()?.matmul(back.view())?
-        b1: back.view().reduce_axis(0, .Sum, .Keep)?
-        w2: h.view().transpose()?.matmul(error.view())?
-        b2: error.view().reduce_axis(0, .Sum, .Keep)?
+        b1: back.reduce_axis(0, .Sum, .Keep)?
+        w2: h.transpose()?.matmul(error.view())?
+        b2: error.reduce_axis(0, .Sum, .Keep)?
     }
 }
 
@@ -113,7 +113,7 @@ fn first_error<T: hematite.Element + Copy + std.Storable>(x: hematite.View<T>, l
     let n = create<T>(64, 32, 10, mut rng)?
     let (images, answers) = sample_batch(x, labels, 32, mut rng)?
     let a = gradient(n, images.view(), answers)?
-    let b = manual_gradient(n, images.view(), hematite.Tensor.eye<T>(10)?.view().take(0, answers)?.view())?
+    let b = manual_gradient(n, images.view(), hematite.Tensor.eye<T>(10)?.take(0, answers)?.view())?
     let worst = 0.0f64
     for (actual, expected) in [(a.w1, b.w1), (a.b1, b.b1), (a.w2, b.w2), (a.b2, b.b2)] {
         assert actual.shape() == expected.shape()
@@ -134,7 +134,7 @@ pub fn train<T: hematite.Element + Copy + std.Storable>(x: hematite.View<T>, lab
     let speed = constant<T>(rate)
     for _ in 0..steps {
         let (images, answers) = sample_batch(x, labels, batch, mut rng)?
-        let g = if manual { manual_gradient(n, images.view(), one_hot.view().take(0, answers)?.view())? }
+        let g = if manual { manual_gradient(n, images.view(), one_hot.take(0, answers)?.view())? }
             else { gradient(n, images.view(), answers)? }
         let Network { w1, b1, w2, b2 } = move g
         descend(mut n.w1, move w1, speed.view())?
@@ -148,7 +148,7 @@ pub fn train<T: hematite.Element + Copy + std.Storable>(x: hematite.View<T>, lab
 /// Fraction of rows whose most probable class is the label.
 pub fn accuracy<T: hematite.Element + Copy + std.Storable>(n: Network<T>, x: hematite.View<T>, labels: [i64]) -> f64
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
-    let guesses = predict(n, x)?.view().argmax_axis(1)?
+    let guesses = predict(n, x)?.argmax_axis(1)?
     let hits: u64 = 0
     for i in 0..labels.len() { if guesses.as_slice()[i].to_i64() == labels[i] { hits += 1 } }
     hits.to_f64() / labels.len().to_f64()
@@ -165,8 +165,8 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed
         let all = hematite.View.from_slice<f64>([labels.len(), 64], pixels)?.convert<f64, f32>()
         // The held-out rows are the last 360. Settings were fixed before looking at them.
         let cut: u64 = 1437
-        let seen = all.view().slice(0, hematite.Slice { stop: .Some(cut.to_i64()) })?
-        let unseen = all.view().slice(0, hematite.Slice { start: .Some(cut.to_i64()) })?
+        let seen = all.slice(0, hematite.Slice { stop: .Some(cut.to_i64()) })?
+        let unseen = all.slice(0, hematite.Slice { start: .Some(cut.to_i64()) })?
         if args.len() == 3 && args[2] == "check" {
             let full = hematite.View.from_slice<f64>([cut, 64], pixels[0..cut * 64])?
             let single = first_error(seen, labels[0..cut])?

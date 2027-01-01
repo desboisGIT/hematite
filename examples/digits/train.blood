@@ -100,15 +100,15 @@ pub fn gradients(p: [f64], batch: [f64], labels: [u64]) -> (hematite.Tensor<f64>
     let values = error.as_slice_mut()
     for i in 0..labels.len() { values[i * 10 + labels[i]] -= 1.0 }
     let scale = hematite.Tensor.scalar<f64>(1.0 / labels.len().to_f64())
-    let e = error.view().mul(scale.view())?
-    let back = e.view().matmul(m.w2.transpose()?)?
+    let e = error.mul(scale.view())?
+    let back = e.matmul(m.w2.transpose()?)?
     let slopes = back.as_slice_mut()
     for i in 0..slopes.len() { if h.as_slice()[i] <= 0.0 { slopes[i] = 0.0 } }
     (
         x.transpose()?.matmul(back.view())?,
-        back.view().reduce_axis(0, .Sum)?,
-        h.view().transpose()?.matmul(e.view())?,
-        e.view().reduce_axis(0, .Sum)?,
+        back.reduce_axis(0, .Sum)?,
+        h.transpose()?.matmul(e.view())?,
+        e.reduce_axis(0, .Sum)?,
     )
 }
 

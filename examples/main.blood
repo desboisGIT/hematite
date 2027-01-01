@@ -3,9 +3,9 @@ namespace examples
 pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
     provide { std.sys.Host, blas.Ref } {
         let x = hematite.Tensor.iota<f64>([3, 2])?
-        let means = x.view().reduce_axis(0, .Mean, .Keep)?
-        let centered = x.view().sub(means.view())?
-        let gram = centered.view().transpose()?.matmul(centered.view())?
+        let means = x.reduce_axis(0, .Mean, .Keep)?
+        let centered = x.sub(means.view())?
+        let gram = centered.transpose()?.matmul(centered.view())?
         assert gram.get([0, 1])? == 8.0
         std.sys.Stdio.write_out("Centered Gram matrix: ${gram.into_vec()}\n")?
     }

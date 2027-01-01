@@ -206,6 +206,9 @@ as `libopenblas-dev` on Debian and Ubuntu. See
 
 ## Try the checkout
 
+On `main`, the Gram matrix example uses `x.reduce_axis(0, .Mean, .Keep)?`
+and `x.sub(means.view())?`. The [API](docs/API.md) explains which calls borrow the tensor.
+
 From a clone with the compiler on PATH, run the following programs.
 The third requires the native libraries above.
 

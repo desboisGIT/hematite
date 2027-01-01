@@ -134,8 +134,8 @@ let h = g.relu(g.add(g.mul(level, w[1])?, w[2])?)?
 After the step of the optimizer, move the running values a tenth of the way to those of the batch:
 
 ```blood
-mean = mean.view().scale(0.9)?.view().add(norm.mean.view().scale(0.1)?.view())?
-variance = variance.view().scale(0.9)?.view().add(norm.variance.view().scale(0.1)?.view())?
+mean = mean.scale(0.9)?.add(norm.mean.scale(0.1)?.view())?
+variance = variance.scale(0.9)?.add(norm.variance.scale(0.1)?.view())?
 ```
 
 To predict, use them in place of the batch:

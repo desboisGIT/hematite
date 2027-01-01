@@ -43,7 +43,7 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed
         let (held, answers) = letters.model.batch(text, letters.model.held_out(text))
         let rng = std.rand.seeded(std.num.parse_u64(args[2])?)
         let weights = letters.model.initial<f32>(WIDTH, mut rng)?
-        let start = letters.model.predict(weights, held)?.view().cross_entropy(answers)?
+        let start = letters.model.predict(weights, held)?.cross_entropy(answers)?
 
         let adam = hematite.Adam.new(weights, RATE)?
         for _ in 0..std.num.parse_u64(args[3])? {
@@ -54,8 +54,8 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed
 
         std.sys.Fs.write("${args[1]}/model.safetensors", hematite.to_safetensors(weights)?)?
         let scores = letters.model.predict(weights, held)?
-        std.sys.Fs.write("${args[1]}/scores.npy", scores.view().to_npy()?)?
-        let loss = scores.view().cross_entropy(answers)?
+        std.sys.Fs.write("${args[1]}/scores.npy", scores.to_npy()?)?
+        let loss = scores.cross_entropy(answers)?
         std.sys.Stdio.write_out("{\"letters\":${answers.len()},\"by_frequency\":${by_frequency(text, answers)},\"before\":$start,\"after\":$loss}\n")?
     }
 }

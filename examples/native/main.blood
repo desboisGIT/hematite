@@ -4,7 +4,7 @@ namespace native_example
 priv fn predict(features: hematite.View<f64>, weights: hematite.View<f64>, bias: hematite.View<f64>) -> hematite.Tensor<f64>
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
     let scores = features.matmul(weights)?
-    scores.view().add(bias)?
+    scores.add(bias)?
 }
 
 pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {

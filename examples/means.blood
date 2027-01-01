@@ -4,7 +4,7 @@ pub fn main() fails { hematite.Error, std.sys.IoError } {
     provide { std.sys.Host } {
         // Three samples of two features.
         let x = hematite.Tensor.from_vec<f64>([3, 2], [1.0, 10.0, 2.0, 20.0, 3.0, 60.0])?
-        let means = x.view().reduce_axis(0, .Mean, .Keep)?
+        let means = x.reduce_axis(0, .Mean, .Keep)?
         std.sys.Stdio.write_out("${means.as_slice().to_vec()}\n")?   // [2.0, 30.0]
     }
 }

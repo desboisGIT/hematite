@@ -29,10 +29,10 @@ priv fn step(x: hematite.View<f64>, r: f64) -> hematite.Tensor<f64> fails { hema
     let center = rows.slice(1, interior())?
     let vertical = cols.slice(0, before)?.add(cols.slice(0, after)?)?
     let horizontal = rows.slice(1, before)?.add(rows.slice(1, after)?)?
-    let neighbors = vertical.view().add(horizontal.view())?
+    let neighbors = vertical.add(horizontal.view())?
     let w = hematite.Tensor.scalar<f64>(r)
     let c = hematite.Tensor.scalar<f64>(1.0 - 4.0 * r)
-    let next = center.mul(c.view())?.view().add(neighbors.view().mul(w.view())?.view())?
+    let next = center.mul(c.view())?.add(neighbors.mul(w.view())?.view())?
     pad(next.view())?
 }
 
@@ -43,10 +43,10 @@ pub fn main() fails { std.sys.IoError, hematite.Error } {
         let steps: u64 = 40
         let r: f64 = 0.2
         assert r > 0.0 && r <= 0.25
-        let a = hematite.Tensor.linspace<f64>(0.0, std.f64.PI, rows)?.view().sin()
-        let b = hematite.Tensor.linspace<f64>(0.0, std.f64.PI, cols)?.view().sin()
-        let y = a.view().slice(0, interior())?.expand_dims(1)?
-        let x = b.view().slice(0, interior())?
+        let a = hematite.Tensor.linspace<f64>(0.0, std.f64.PI, rows)?.sin()
+        let b = hematite.Tensor.linspace<f64>(0.0, std.f64.PI, cols)?.sin()
+        let y = a.slice(0, interior())?.expand_dims(1)?
+        let x = b.slice(0, interior())?
         let field = pad(y.mul(x)?.view())?
         for i in 0..steps { field = step(field.view(), r)? }
         let result = Solution { rows, cols, steps, r, field: field.into_vec() }
