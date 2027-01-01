@@ -147,8 +147,8 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 22 | `np.isnan(z)` | `z.is_nan()` | Returns a Mask. |
 | 25 | `np.all(m)` | `m.all()` | Whole mask. True when empty. |
 | 31 | `np.where(m, x, y)` | `m.where(x, y)?` | Three inputs only. All broadcast. |
-| 32 | `np.argsort(x)` | [#8](https://github.com/desboisGIT/hematite/issues/8) | Stable indices along an axis. |
-| 37 | `np.sort(x)` | [#8](https://github.com/desboisGIT/hematite/issues/8) | Sorted copy along an axis. |
+| 32 | `np.argsort(x)` | `x.argsort()?` | Always stable. NaN last. Returns `Indices`, whole numbers. |
+| 37 | `np.sort(x)` | `x.sort()?` | Sorted copy along an axis, the last by default. NaN last. |
 | 38 | `np.bincount([1, 1, 2])` | [#108](https://github.com/desboisGIT/hematite/issues/108) | No counts indexed by integer labels. |
 | 43 | `np.flatnonzero(x)` | [#107](https://github.com/desboisGIT/hematite/issues/107) | No list of flat positions. |
 | 44 | `np.isfinite(z)` | `z.is_finite()` | Mask excludes NaN and both infinities. |
