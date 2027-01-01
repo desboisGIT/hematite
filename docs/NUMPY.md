@@ -149,6 +149,7 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 25 | `np.all(m)` | `m.all()` | Whole mask. True when empty. |
 | 31 | `np.where(m, x, y)` | `m.where(x, y)?` | Three inputs only. All broadcast. |
 | 32 | `np.argsort(x)` | `x.argsort()?` | Always stable. NaN last. Returns `Indices`, whole numbers. |
+| – | `np.take_along_axis(a, np.argsort(a, axis=0), axis=0)` | `a.take_along(0, a.argsort(0)?)?` | Takes `Indices`, as `argmax_axis` with `.Keep` also returns. NumPy broadcasts here. Hematite wants matching shapes. |
 | 37 | `np.sort(x)` | `x.sort()?` | Sorted copy along an axis, the last by default. NaN last. |
 | 38 | `np.bincount([1, 1, 2])` | [#108](https://github.com/desboisGIT/hematite/issues/108) | No counts indexed by integer labels. |
 | 43 | `np.flatnonzero(x)` | [#107](https://github.com/desboisGIT/hematite/issues/107) | No list of flat positions. |

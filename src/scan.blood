@@ -12,6 +12,12 @@ pub fn Indices.shape(p: Indices) -> [u64] { p.dims.view_of() }
 pub fn Indices.len(p: Indices) -> u64 { p.data.len() }
 /// All positions in row-major order, without copying.
 pub fn Indices.as_slice(p: Indices) -> [u64] { p.data.view_of() }
+/// A copy of all positions in row-major order as `i64`, the type that `take` reads.
+pub fn Indices.to_i64(p: Indices) -> Vec<i64> {
+    let out = Vec.with_capacity<i64>(p.data.len())
+    for x in p.data { out.push(x.to_i64()) }
+    out
+}
 /// One position. Negative indices count from the end.
 pub fn Indices.get(p: Indices, indices: [i64]) -> u64 fails { Error } {
     p.data[dense_index(p.dims, indices)?]

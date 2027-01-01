@@ -3957,3 +3957,12 @@ at the three sizes. The machine was shared. No x86 measurements.
 | tan | 8 | 114 | 84 | 208.5 | 204.5 |
 | tan | 128 | 23027.5 | 16944 | 46523 | 46244.5 |
 | tan | 1024 | 1451666.5 | 1049406 | 2982239 | 2949489 |
+
+## 2027-01-02 · Values at the positions of argmax and argsort
+
+- **`take_along` takes `Indices`**, since `argmax_axis` and `argsort` return them, and the result has their shape. `take` stays with `i64`, which may be
+  negative and comes as a plain list. `Indices.to_i64` joins the two with one copy.
+- **No broadcasting.** NumPy stretches axes of size one on both sides. Here another size gives `.Broadcast`, as in `trapezoid_axis_at`, so this can be added
+  later without changing a result.
+- **Checks.** Every layout and axis of two-dimensional and repeated views against `get`, and NumPy's `take_along_axis` for one to three axes.
+- No timings were taken. Each value is read by its own offset, without the blocks that `take` copies.

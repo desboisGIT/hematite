@@ -10,6 +10,35 @@ pub fn View.take<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, positi
     gather(v, at, chosen)?
 }
 
+/// Pick values along an axis by position, a list of positions for each group: what `argmax_axis` with `.Keep` and `argsort` return.
+/// The positions have the shape of the view, except along the axis. The result has the shape of the positions.
+pub fn View.take_along<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, positions: Indices) -> Tensor<T> fails { Error } {
+    let at = axis_index(axis, v.rank())?
+    let dims = positions.dims.clone()
+    if dims.len() != v.rank() { fail .Rank { expected: v.rank(), actual: dims.len() } }
+    for i in 0..dims.len() {
+        if i != at && dims[i] != v.shape()[i] { fail .Broadcast { axis: i, left: v.shape()[i], right: dims[i] } }
+    }
+    let data = Vec.with_capacity<T>(positions.len())
+    if positions.len() != 0 {
+        let size = v.shape()[at]
+        let steps = v.strides()
+        let outer = volume(dims[0..at])?
+        let inner = volume(dims[at + 1..])?
+        for i in 0..outer {
+            let base = offset_at(v.layout.base, dims[0..at], steps[0..at], i)
+            for _ in 0..dims[at] {
+                for j in 0..inner {
+                    let p = positions.data[data.len()]
+                    if p >= size { fail .Index { axis: at, index: p.to_i64(), size } }
+                    data.push(v.data[(offset_at(base, dims[at + 1..], steps[at + 1..], j) + steps[at] * p.to_i64()).to_u64()])
+                }
+            }
+        }
+    }
+    Tensor { data, dims }
+}
+
 /// Keep the positions along an axis where a one-dimensional mask is true.
 pub fn View.keep<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, mask: Mask) -> Tensor<T> fails { Error } {
     let at = axis_index(axis, v.rank())?

@@ -338,6 +338,7 @@ Build a mask from your own booleans with
 | Operation | Contract |
 |---|---|
 | `v.take(axis, positions)?` | Copy the listed positions in order. They may repeat and may be negative. |
+| `v.take_along(axis, positions)?` | One value for each position of a `hematite.Indices`, each in its own group. See [Positions](#positions-differences-and-running-totals). |
 | `v.keep(axis, mask)?` | Copy the positions where a one-dimensional mask is true. |
 | `v.select_where(mask)?` | Every element whose mask value is true, in logical order, as one dimension. The mask has exactly the shape of the view. |
 | `t.assign(slices, source)?` | Overwrite part of a tensor. Give one `Slice` per axis from the first. Later axes are taken whole. The source broadcasts to that shape. |
@@ -552,7 +553,8 @@ apart. `v.trapezoid_axis_at(axis, positions, dims)?` takes their positions: one 
 
 `v.argmin()?` and `v.argmax()?` return a flat row-major position as u64.
 `argmin_axis(axis, dims)?` and `argmax_axis(axis, dims)?` return
-`hematite.Indices`. Its values are `u64`. It has `shape()`, `len()`, `get(indices)?` and `as_slice()`, which gives a `[u64]`.
+`hematite.Indices`. Its values are `u64`. It has `shape()`, `len()`, `get(indices)?`, `as_slice()`, which gives
+a `[u64]`, and `to_i64()`, which copies the values to a `Vec<i64>`.
 Ties give the first position. If a group contains NaN, the first NaN wins.
 An empty group returns `.EmptyReduction`.
 
@@ -565,6 +567,15 @@ their group, as `hematite.Indices` of the same shape. Both default to the last a
 - **NaN** comes last, after +∞, as in NumPy. A NaN in the result of `sort` can have other bits than in the input.
 - **Ties** keep their order, like `kind="stable"` in NumPy. -0 and +0 are equal, so they keep their order too.
 - An empty axis gives an empty result. An array without axes gives `.Axis`.
+
+`v.take_along(axis, positions)?` turns such positions into values, as `np.take_along_axis` does:
+`x.take_along(1, x.argmax_axis(1, .Keep)?)?` gives the largest value of each row, and `x.take_along(1, x.argsort(1)?)?` the sorted rows.
+The same positions pick from another array of that shape, so the order of one array can sort a second one.
+
+- The result has the shape of `positions`. That is the shape of `v`, except along the axis, where any number of positions may stand.
+- Another number of axes gives `.Rank`, another size `.Broadcast`, and a position outside the axis `.Index`. NumPy broadcasts other shapes.
+
+To copy whole rows or columns instead, `take` reads `i64`: `x.take(1, best.to_i64())?` with `best` from `x.argmax_axis(1)?`.
 
 ## Unique values and sets
 

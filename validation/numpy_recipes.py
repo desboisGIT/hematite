@@ -166,6 +166,7 @@ def operators():
         "grid[1:-1, 2:]": np.arange(12.).reshape(3, 4)[1:-1, 2:],
         "a[[1, 0]]": a[[1, 0]],
         "a[m]": a[m],
+        "np.take_along_axis(a, np.argsort(a, axis=0), axis=0)": np.take_along_axis(a, np.argsort(a, axis=0), axis=0),
     }
 
 

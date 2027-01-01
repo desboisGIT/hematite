@@ -168,6 +168,7 @@ If you already have a view, pass it as is. Use `let rng = std.rand.seeded(7)` fo
 | Column covariance or correlation | `x.covariance()?`, `x.correlation()?` |
 | Sort, or the positions that sort | `x.sort(0)?`, `x.argsort()?` gives `Indices`. NaN last |
 | Position of the largest value | `x.argmax()?` gives u64, `x.argmax_axis(1)?` gives `Indices` |
+| Values at those positions | `x.take_along(1, x.argmax_axis(1, .Keep)?)?`, and the same with `argsort` |
 | Condition, then choose | `x.compare(.Gt, limit.view())?.where(x.view(), y.view())?`. Use `let limit = hematite.Tensor.scalar<f64>(0.0)` for zero |
 | Find or replace bad values | `x.is_finite().all()`, `x.is_finite().where(x.view(), y.view())?` |
 | Rows by position or by mask | `x.take(0, [2, 0])?`, `x.keep(0, mask)?` |

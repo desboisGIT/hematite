@@ -158,3 +158,12 @@ def scientific_cases(seed, rounds):
         for a in (view(shape), operand(rng.choice(choices, size=shape), rng.permutation(rank).tolist())):
             yield case("sort", a, np.sort(a[1], axis=axis, kind="stable"), axis=axis)
             yield case("argsort", a, np.argsort(a[1], axis=axis, kind="stable"), axis=axis, check="uint")
+
+    # Positions from another array with its own layout, then the positions of the largest values.
+    for _ in range(rounds):
+        rank = 1 + choose(3)
+        shape = [1 + choose(6) for _ in range(rank)]
+        axis = choose(2 * rank) - rank
+        a, b = view(shape), view(shape)
+        yield case("take_along", a, np.take_along_axis(a[1], np.argsort(b[1], axis=axis, kind="stable"), axis), b, axis=axis)
+        yield case("take_largest", a, np.take_along_axis(a[1], np.argmax(a[1], axis=axis, keepdims=True), axis), axis=axis)

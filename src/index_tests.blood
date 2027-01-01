@@ -156,3 +156,104 @@ test "assign preserves every bit in dense, reversed and repeated rows" (seed: u6
         check_assign_bits<f64>(n, mut t)?
     }
 }
+
+priv fn check_along<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, p: Indices) fails { Error } {
+    let at = axis_index(axis, v.rank())?
+    let got = v.take_along(axis, p)?
+    assert got.shape().to_vec() == p.shape().to_vec()
+    for i in 0..p.len() {
+        // The same place in the view, with the position in the place of its axis.
+        let rest = i
+        let from: Vec<i64> = Vec.filled(v.rank(), 0)
+        for k in 0..v.rank() {
+            let d = v.rank() - 1 - k
+            from[d] = (rest % p.shape()[d]).to_i64()
+            rest /= p.shape()[d]
+        }
+        from[at] = p.as_slice()[i].to_i64()
+        assert Element.wide<T>(got.as_slice()[i]).to_bits() == Element.wide<T>(v.get(from)?).to_bits()
+    }
+}
+
+priv fn generated_along<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let shape = [t.pick(5), t.pick(6)]
+    let a = Tensor.from_vec<T>(shape, tied<T>(shape[0] * shape[1], 30, mut t))?
+    let v = arranged(a, t.pick(6))?
+    let rank = v.rank().to_i64()
+    for axis in -rank..rank {
+        let at = axis_index(axis, v.rank())?
+        // Any number of positions along the axis, also none and more than it has.
+        let dims = v.shape().to_vec()
+        dims[at] = if dims[at] == 0 { 0 } else { t.pick(8) }
+        let data: Vec<u64> = []
+        for _ in 0..volume(dims)? { data.push(t.pick(v.shape()[at])) }
+        check_along(v, axis, Indices { dims, data })?
+        check_along(v, axis, v.argsort(axis)?)?
+        if v.shape()[at] != 0 { check_along(v, axis, v.argmin_axis(axis, .Keep)?)? }
+    }
+}
+
+test "take_along reads each position in its own group in every layout" (seed: u64, mut t: std.Tape) {
+    generated_along<f64>(mut t)?
+    generated_along<f32>(mut t)?
+}
+
+test "take_along gives the values that argmax_axis and argsort point at" (seed: u64, mut t: std.Tape) {
+    let a = Tensor.iota<f64>([1 + t.pick(4), 1 + t.pick(4), 1 + t.pick(5)])?
+    let v = a.view().permute([2, 0, 1])?.slice(0, Slice { step: -1 })?
+    for axis in -3i64..3 {
+        let largest = v.take_along(axis, v.argmax_axis(axis, .Keep)?)?
+        let want = v.reduce_axis(axis, .Max, .Keep)?
+        assert largest.shape() == want.shape() && largest.as_slice() == want.as_slice()
+        assert a.take_along(axis, a.argsort(axis)?)?.as_slice() == a.as_slice()
+    }
+}
+
+// Few kinds of values, so that both zeros meet often. A NaN may come back as another NaN.
+priv fn check_order<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let shape = [t.pick(5), t.pick(9)]
+    let a = Tensor.from_vec<T>(shape, tied<T>(shape[0] * shape[1], 1, mut t))?
+    let v = arranged(a, t.pick(6))?
+    for axis in 0..v.rank().to_i64() {
+        let got = v.take_along(axis, v.argsort(axis)?)?
+        let want = v.sort(axis)?
+        assert got.shape() == want.shape()
+        for i in 0..want.len() {
+            let x = Element.wide<T>(got.as_slice()[i])
+            let y = Element.wide<T>(want.as_slice()[i])
+            assert x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan())
+        }
+    }
+}
+
+test "take_along with argsort is sort, the signs of zeros included" (seed: u64, mut t: std.Tape) {
+    check_order<f64>(mut t)?
+    check_order<f32>(mut t)?
+    let a = Tensor.from_vec<f64>([2, 3], [0.0, -1.0, -0.0, -0.0, 0.0, -1.0])?
+    let got = a.take_along(1, a.argsort(1)?)?
+    let want = Tensor.from_vec<f64>([2, 3], [-1.0, 0.0, -0.0, -1.0, -0.0, 0.0])?
+    for i in 0..want.len() { assert got.data[i].to_bits() == want.data[i].to_bits() }
+}
+
+test "take_along refuses positions that do not fit" {
+    let a = Tensor.iota<f64>([2, 3])?
+    let v = a.view()
+    let best = v.argmax_axis(1, .Keep)?
+    assert (try v.take_along(1, v.argmax_axis(1)?)) is .Err(.Rank)
+    assert (try v.take_along(0, best)) is .Err(.Broadcast)
+    assert (try v.take_along(2, best)) is .Err(.Axis)
+    assert (try v.take_along(1, Indices { dims: [2, 1], data: [0, 3] })) is .Err(.Index)
+    assert (try Tensor.scalar<f64>(1.0).take_along(0, best)) is .Err(.Axis)
+    let none = Tensor.zeros<f64>([2, 0])?
+    assert (try none.take_along(1, best)) is .Err(.Index)
+    assert none.take_along(1, none.argsort(1)?)?.shape() == [2, 0]
+    assert none.take_along(0, Indices { dims: [5, 0], data: [] })?.shape() == [5, 0]
+}
+
+test "take reads the positions of Indices as i64" {
+    let a = Tensor.from_vec<f64>([2, 3], [1.0, 9.0, 3.0, 7.0, 5.0, 6.0])?
+    let best = a.argmax_axis(1)?
+    assert best.to_i64() == [1, 0]
+    assert a.take(1, best.to_i64())?.as_slice() == [9.0, 1.0, 5.0, 7.0]
+    assert a.take(1, Indices { dims: [0], data: [] }.to_i64())?.shape() == [2, 0]
+}

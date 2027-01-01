@@ -711,6 +711,14 @@ test "numpy argsort" {
     assert got.as_slice() == [0, 1]
 }
 
+test "numpy np.take_along_axis(a, np.argsort(a, axis=0), axis=0)" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.take_along(0, a.argsort(0)?)?
+    assert got.shape() == [2, 2]
+    close(got.as_slice(), [1.0, 1.0, 4.0, 3.0])
+}
+
 test "numpy sort" {
     let p = hematite.Tensor.from_vec<f64>([2], [-2.0, 1.0])?
     let x = p.view()
