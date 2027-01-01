@@ -19,7 +19,6 @@ priv fn evaluate(x: f64, op: MathOp) -> f64 {
         .Asin => x.asin(),
         .Acos => x.acos(),
         .Atan => x.atan(),
-        .Expm1 => x.expm1(),
         .Floor => std.f64.floor(x),
         .Ceil => std.f64.ceil(x),
         .Round => std.f64.round_ties_even(x),
@@ -162,6 +161,7 @@ priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Te
     let single = Element.size<T>() == 4
     match op {
         .Exp => return curve_or_single(v, Exp {}),
+        .Expm1 => return curve(v, Expm1 { single }),
         .Log => return curve_or_single(v, Log {}),
         .Sin => return curve_or_single(v, Trig { cosine: false }),
         .Cos => return curve_or_single(v, Trig { cosine: true }),

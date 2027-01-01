@@ -91,7 +91,7 @@ Still to do:
 ### v0.7 More kinds of data
 
 - Integer and boolean arrays with written rules for overflow and conversion.
-- Sorting. Unique values, set operations, histograms, quantiles and `einsum` are already in v0.6.
+- Sorting, unique values, set operations, histograms, quantiles and `einsum` are already in v0.6.
 - More `.npy` types. `.npz` archives and tables as text are already in v0.6.
 - Close the gaps in the [100 NumPy calls](NUMPY.md) or explain why we leave them out.
 

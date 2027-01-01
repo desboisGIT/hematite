@@ -4,11 +4,13 @@
 
 - Faster: `take` along the last axis, and `argmax_axis` and `argmin_axis` along rows. On an Apple M4 with 1024 × 1024 f64 values, taking columns went from 1053 to 275 µs and
   `argmax_axis` from 226 to 185 µs. On a Ryzen 7 7700X they went from 1068 to 455 µs and from 218 to 98 µs. Results are the same.
+- Faster: `expm1` on arrays. On a Ryzen 7 7700X with 1024 × 1024 values, f64 went from 3.11 to 1.65 ms and f32 from 3.34 to 1.38 ms. About one f64 result in a hundred
+  changes in its last digit, and the largest error is smaller. f32 results are the same.
 - Faster Fourier transforms on groups of lines. On an Apple M4, `rfft` on 128 f64 rows of length 1000 went from 211 to 146 µs and at 1009 from 1816 to 1451 µs. Some single lines took up to 5.1% longer. See [the measurements](docs/ENGINEERING.md#fourier-transforms-with-mixed-factors).
 - The speed survey now includes `shift`. On an Apple M4, [all functions in #193](docs/ENGINEERING.md#2027-01-01--everyday-functions-measured-again-193) took at most 1.84 times NumPy’s time by the median at both sizes.
 - Faster: products with few columns, a matrix times a vector, arithmetic between an array and a row or a column, one number divided by an array, `hypot`, and `interp` with
   positions in order. Results keep their bits. [Twelve whole programs](benchmarks/programs/README.md) now take 0.77 times NumPy's time by the median on an Apple M4, and 1.32 before.
-- Faster dense `assign` and `hypot` cut [spectrogram time](docs/ENGINEERING.md#spectrogram-windows-and-magnitude) from 243 to 131 µs on an Apple M4. Results keep their bits.
+- Faster dense `assign` and `hypot` cut [spectrogram time](docs/ENGINEERING.md#2027-01-01--spectrogram-windows-and-magnitude) from 243 to 131 µs on an Apple M4. Results keep their bits.
 - On an Apple M4, `rfft` on 128 rows of 256 f64 values went from 44.5 to 31.8 µs and `irfft` from 42.3 to 30.9 µs. See [the measurements](docs/ENGINEERING.md#short-real-fourier-transforms-191).
 - New: array methods can be called on a tensor without `.view()`, as in `phase.cos().scale(-0.5)?.shift(0.5)?`.
   Other array arguments still take views. Existing calls keep their meaning.

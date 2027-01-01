@@ -33,7 +33,7 @@ Save it as `main.blood`, use the name of your package as the namespace, and run 
 - **Open about speed.** [55 functions timed against NumPy](benchmarks/README.md#everyday-functions-against-numpy), including the many where NumPy is faster.
 - **Made for coding agents too.** `npx skills add desboisGIT/hematite` installs a [tested guide](skills/hematite/SKILL.md).
 
-Tested on Blood 0.0.28 and 0.0.30. Blood is pre-alpha. Hematite runs on the CPU. There are no integer arrays or sorting yet: see [what is missing](docs/NUMPY.md).
+Tested on Blood 0.0.28 and 0.0.30. Blood is pre-alpha. Hematite runs on the CPU. There are no integer arrays yet: see [what is missing](docs/NUMPY.md).
 
 | You need | You write |
 |---|---|

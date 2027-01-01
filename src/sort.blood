@@ -1,0 +1,56 @@
+namespace hematite
+
+/// A new array with the values along the axis in rising order, NaN last. Equal values keep their order, which shows only in the signs of zeros.
+pub fn View.sort<T: Element + Copy + std.Storable>(v: View<T>, axis: i64 = -1) -> Tensor<T> fails { Error } {
+    let at = axis_index(axis, v.rank())?
+    let out = v.zeros_like()
+    if v.is_empty() { return out }
+    let g = groups(v, axis, .Drop)?
+    let inner = volume(v.shape()[at + 1..])?
+    let zero = double_key(0.0)
+    let keys: Vec<u64> = Vec.filled(g.size, 0)
+    for j in 0..g.count {
+        let s = group_at(g, v, j)
+        let first = j / inner * g.size * inner + j % inner
+        for i in 0..g.size { keys[i] = double_key(sample(v, s, i)) }
+        std.slice.sort_u64(mut keys)
+        let next: u64 = 0
+        for i in 0..g.size {
+            let k = keys[i]
+            let x = std.f64.from_bits(if k >= DOUBLE_SIGN { k ^ DOUBLE_SIGN } else { ~k })
+            if k == zero {
+                // Both zeros share this key, so take them from the input, in order.
+                while sample(v, s, next) != 0.0 { next += 1 }
+                x = sample(v, s, next)
+                next += 1
+            }
+            out.data[first + i * inner] = Element.narrow<T>(x)
+        }
+    }
+    out
+}
+
+@derive(Copy)
+priv struct Keyed {
+    key: u64
+    at: u64
+}
+
+/// The positions along the axis that sort each group: smallest value first, NaN last. Equal values, and NaNs, keep their order.
+pub fn View.argsort<T: Element + Copy + std.Storable>(v: View<T>, axis: i64 = -1) -> Indices fails { Error } {
+    let at = axis_index(axis, v.rank())?
+    let data: Vec<u64> = Vec.filled(v.len(), 0)
+    if v.is_empty() { return Indices { dims: v.shape().to_vec(), data } }
+    let g = groups(v, axis, .Drop)?
+    let inner = volume(v.shape()[at + 1..])?
+    let places = Vec.filled(g.size, Keyed { key: 0, at: 0 })
+    for j in 0..g.count {
+        let s = group_at(g, v, j)
+        let first = j / inner * g.size * inner + j % inner
+        for i in 0..g.size { places[i] = Keyed { key: double_key(sample(v, s, i)), at: i } }
+        // Equal keys are ordered by position, so the result does not depend on the sort.
+        std.slice.sort_unstable_by(mut places.view_of_mut(), |a, b| if a.key < b.key { .Less } else if a.key > b.key { .Greater } else { a.at.cmp(b.at) })
+        for i in 0..g.size { data[first + i * inner] = places[i].at }
+    }
+    Indices { dims: v.shape().to_vec(), data }
+}

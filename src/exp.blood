@@ -12,9 +12,9 @@ priv fn exp_scales(t: simd<f64, 4>) -> simd<f64, 4> {
     std.simd.f64x4.from_array([exp_scale(a[0]), exp_scale(a[1]), exp_scale(a[2]), exp_scale(a[3])])
 }
 
-// (exp(r) - 1 - r) / r² for |r| < 0.347.
+// Terms starting at r³, divided by r³.
 @inline(always)
-priv fn exp_series(r: simd<f64, 4>) -> simd<f64, 4> {
+priv fn exp_cubic(r: simd<f64, 4>) -> simd<f64, 4> {
     // Chebyshev interpolation of (exp(r) - 1 - r) / r² on [-0.347, 0.347].
     let p = wide_constant(2.091477283224809e-9)
     p = std.simd.f64x4.fma(p, r, wide_constant(2.510533724466521e-8))
@@ -26,16 +26,25 @@ priv fn exp_series(r: simd<f64, 4>) -> simd<f64, 4> {
     p = std.simd.f64x4.fma(p, r, wide_constant(0.00833333333332607))
     p = std.simd.f64x4.fma(p, r, wide_constant(0.04166666666666667))
     p = std.simd.f64x4.fma(p, r, wide_constant(0.1666666666666667))
-    p = std.simd.f64x4.fma(p, r, wide_constant(0.5))
     p
 }
 
 @inline(always)
-priv fn exp_core(x: simd<f64, 4>) -> simd<f64, 4> {
+priv fn exp_series(r: simd<f64, 4>) -> simd<f64, 4> {
+    std.simd.f64x4.fma(exp_cubic(r), r, wide_constant(0.5))
+}
+
+@inline(always)
+priv fn exp_index(x: simd<f64, 4>) -> simd<f64, 4> {
     // At 1.5 * 2^52 the spacing is one. Include the exponent bias so
     // the low 11 bits of t encode the scale, even for negative powers.
+    std.simd.f64x4.fma(x, wide_constant(1.4426950408889634), wide_constant(6755399441056767.0))
+}
+
+@inline(always)
+priv fn exp_core(x: simd<f64, 4>) -> simd<f64, 4> {
     let shift = wide_constant(6755399441056767.0)
-    let t = std.simd.f64x4.fma(x, wide_constant(1.4426950408889634), shift)
+    let t = exp_index(x)
     let n = t - shift
     let hi = std.simd.f64x4.fma(n, wide_constant(-0.6931471805599453), x)
     let r = std.simd.f64x4.fma(n, wide_constant(-2.3190468138462996e-17), hi)
@@ -49,7 +58,7 @@ priv fn exp_core(x: simd<f64, 4>) -> simd<f64, 4> {
 @inline(always)
 priv fn exp_short(x: simd<f64, 4>) -> simd<f64, 4> {
     let shift = wide_constant(6755399441056767.0)
-    let t = std.simd.f64x4.fma(x, wide_constant(1.4426950408889634), shift)
+    let t = exp_index(x)
     let r = std.simd.f64x4.fma(t - shift, wide_constant(-0.6931471805599453), x)
     let p = wide_constant(0.00019891103420544327)
     p = std.simd.f64x4.fma(p, r, wide_constant(0.0013933751387987224))
@@ -81,4 +90,45 @@ priv impl Curve for Exp {
         Lanes { y: exp_core(x), usual: std.simd.f64x4.abs(x) <= wide_constant(708.0) }
     }
     fn scalar(k: Exp, x: f64) -> f64 { x.exp() }
+}
+
+@derive(Copy)
+priv struct Expm1 { single: bool }
+
+priv impl Curve for Expm1 {
+    @inline(always)
+    fn four(k: Expm1, x: simd<f64, 4>) -> Lanes {
+        let one = wide_constant(1.0)
+        let zero = wide_constant(0.0)
+        let shift = wide_constant(6755399441056767.0)
+        let t = exp_index(x)
+        let n = t - shift
+        // n times the high part is exact. Keep the low part until the final sum.
+        let hi = std.simd.f64x4.fma(n, wide_constant(-0.6931471803691238), x)
+        let lo = n * wide_constant(-1.9082149292705877e-10)
+        let r = hi + lo
+
+        // expm1(x) = 2^n ((1 - 2^-n) + hi + lo + r² P(r)).
+        // Outside [-53, 53] the subtraction loses its smaller term.
+        let inverse = exp_scales(shift - n)
+        let base = one - inverse
+        let y = if k.single {
+            std.simd.f64x4.fma(r * r, exp_series(r), base + r)
+        } else {
+            let lost = std.simd.f64x4.select(n < wide_constant(-53.0), one,
+                std.simd.f64x4.select(n > wide_constant(53.0), zero - inverse, zero))
+            let sum = base + hi
+            // Either base is zero or its magnitude exceeds that of hi.
+            let tail = ((base - sum) + hi) + (lo + lost)
+            // Form the quadratic term from hi and lo. Rounding r before
+            // squaring it costs a bit near x = ln(2)/2.
+            let cross = std.simd.f64x4.fma(hi + lo * wide_constant(0.5), lo, tail)
+            let small = std.simd.f64x4.fma(r * r, r * exp_cubic(r), cross)
+            sum + std.simd.f64x4.fma(hi, hi * wide_constant(0.5), small)
+        } * exp_scales(t)
+        let signed = std.simd.f64x4.select(x == zero, x, y)
+        Lanes { y: std.simd.f64x4.select(x < wide_constant(-38.0), wide_constant(-1.0), signed),
+            usual: x <= wide_constant(709.0) }
+    }
+    fn scalar(k: Expm1, x: f64) -> f64 { x.expm1() }
 }
