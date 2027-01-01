@@ -67,6 +67,11 @@ priv fn extreme_f64(xs: [f64], maximum: bool) -> u64 {
         }
         from += part.len()
     }
+    let target = std.simd.f64x4.splat(best)
+    while xs.len() - block >= 4 {
+        if !std.simd.boolx4.all(std.simd.f64x4.load_slice(xs, block) != target) { break }
+        block += 4
+    }
     while xs[block] != best { block += 1 }
     block
 }
@@ -122,6 +127,11 @@ priv fn extreme_f32(xs: [f32], maximum: bool) -> u64 {
             block = from
         }
         from += part.len()
+    }
+    let target = std.simd.f32x8.splat(best)
+    while xs.len() - block >= 8 {
+        if !std.simd.boolx8.all(std.simd.f32x8.load_slice(xs, block) != target) { break }
+        block += 8
     }
     while xs[block] != best { block += 1 }
     block

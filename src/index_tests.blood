@@ -105,3 +105,54 @@ priv fn check_take<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Er
 
 test "take keeps every bit of any f64 view" (seed: u64, mut t: std.Tape) { check_take<f64>(mut t)? }
 test "take keeps every bit of any f32 view" (seed: u64, mut t: std.Tape) { check_take<f32>(mut t)? }
+
+test "column gathers preserve bits across blocks and tails" (seed: u64, mut t: std.Tape) {
+    let rng = std.rand.seeded(seed)
+    let rows = t.pick(6)
+    let a = Tensor.zeros<f64>([rows, 18, 1])?
+    let b = Tensor.zeros<f32>([rows, 18, 1])?
+    for i in 0..a.len() {
+        a.data[i] = std.f64.from_bits(rng.next())
+        b.data[i] = std.f32.from_bits((rng.next() & 0xffffffff).to_u32())
+    }
+    let picks: Vec<i64> = [-1, 0, -1]
+    for _ in 0..t.pick(64) { picks.push(t.pick(34).to_i64() - 17) }
+    let x = a.view().slice(0, Slice { step: -1 })?.slice(1, Slice { start: .Some(1) })?
+    let y = b.view().slice(0, Slice { step: -1 })?.slice(1, Slice { start: .Some(1) })?
+    let u = x.take(1, picks)?
+    let v = y.take(1, picks)?
+    for i in 0..rows { for j in 0..picks.len() {
+        let at = [i.to_i64(), picks[j], 0]
+        assert u.data[i * picks.len() + j].to_bits() == x.get(at)?.to_bits()
+        assert v.data[i * picks.len() + j].to_bits() == y.get(at)?.to_bits()
+    } }
+}
+
+priv fn check_assign_bits<T: Element + Copy + std.Storable>(n: u64, mut t: std.Tape) fails { Error } {
+    let a = random_bits<T>([n + 2], mut t)?
+    if n >= 3 {
+        a.data[1] = Element.narrow<T>(std.f64.NAN)
+        a.data[2] = Element.narrow<T>(std.f64.INFINITY)
+        a.data[3] = Element.narrow<T>(-0.0)
+    }
+    let row = a.slice(0, Slice { start: .Some(1), stop: .Some(-1) })?
+    let dst = Tensor.zeros<T>([4, n])?
+    let middle = Slice { start: .Some(1), stop: .Some(3) }
+    dst.assign([middle], row)?
+    dst.assign([Slice { start: .Some(2), stop: .Some(3) }], row.slice(0, Slice { step: -1 })?)?
+    dst.assign([Slice { start: .Some(3) }], row)?
+    let expected = Tensor.zeros<T>([4, n])?
+    for i in 0..n {
+        expected.data[n + i] = a.data[1 + i]
+        expected.data[2 * n + i] = a.data[n - i]
+        expected.data[3 * n + i] = a.data[1 + i]
+    }
+    assert dst.to_npy()? == expected.to_npy()?
+}
+
+test "assign preserves every bit in dense, reversed and repeated rows" (seed: u64, mut t: std.Tape) {
+    for n in [0u64, 1, 17, t.pick(300)] {
+        check_assign_bits<f32>(n, mut t)?
+        check_assign_bits<f64>(n, mut t)?
+    }
+}

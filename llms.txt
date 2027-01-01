@@ -14,12 +14,12 @@ Call methods on tensors or views. Pass other tensors as views, as in `a.add(b.vi
 ## New in v0.6.0
 
 - Train with masked attention and batch normalization. Combine them with convolution and layer normalization.
-- Use real or complex FFTs, `einsum`, `interp`, quantiles and histograms. Linear algebra on stacks includes `solve`, `inverse`, `cholesky`, `qr`, `svd` and `eigen_symmetric`.
+- Use real or complex FFTs, `einsum`, `interp`, `sort`, `argsort`, quantiles and histograms. Linear algebra on stacks includes `solve`, `inverse`, `cholesky`, `qr`, `svd` and `eigen_symmetric`.
 - Read and write text tables (CSV) and NumPy `.npz` archives. New random distributions include exponential, gamma, Poisson and binomial.
 
 For training, use `Graph` with `gradient`, `relu`, `conv2d`, `max_pool2d`, `mean_pool2d`, `layer_norm`, `batch_norm`, `batch_norm_saved`, `attention`, `dropout`, `log_softmax` and `cross_entropy`. `Adam` and `GradientDescent` with momentum. `to_safetensors` and `from_safetensors` for weights. A dense layer is `matmul` and `add`, and an embedding is `take`.
 
-CPU only, with f32 and f64. One thread by default. No recurrent layers, integer tensors or sorting. Copy the examples to run [matrix products](https://github.com/desboisGIT/hematite/blob/v0.6.0/examples/threads.blood) and [reductions](https://github.com/desboisGIT/hematite/blob/v0.6.0/examples/reductions.blood) on several threads.
+CPU only, with f32 and f64. One thread by default. No recurrent layers or integer tensors. Copy the examples to run [matrix products](https://github.com/desboisGIT/hematite/blob/v0.6.0/examples/threads.blood) and [reductions](https://github.com/desboisGIT/hematite/blob/v0.6.0/examples/reductions.blood) on several threads.
 
 ## Use it
 
@@ -33,7 +33,7 @@ CPU only, with f32 and f64. One thread by default. No recurrent layers, integer 
 
 ## Judge it
 
-- [Image network](https://github.com/desboisGIT/hematite/blob/v0.6.0/examples/images/README.md): over five seeds it read 336 to 341 of 360 unseen digits, 93.83% on average. Median training time was 262 ms on one thread of an Apple M4. [Raw results](https://github.com/desboisGIT/hematite/blob/v0.6.0/benchmarks/results/apple-m4-images.json).
+- [Image network](https://github.com/desboisGIT/hematite/blob/v0.6.0/examples/images/README.md): over five seeds it read 336 to 341 of 360 unseen digits, 93.83% on average, the same as the same network in PyTorch. PyTorch was faster: training took 262 ms in Blood and 227 ms in PyTorch, at the median on one thread of an Apple M4. [Raw results](https://github.com/desboisGIT/hematite/blob/v0.6.0/benchmarks/results/apple-m4-images.json).
 - [Benchmarks](https://github.com/desboisGIT/hematite/blob/v0.6.0/benchmarks/README.md): raw samples against NumPy, including where Hematite is slower.
 - [Roadmap](https://github.com/desboisGIT/hematite/blob/main/docs/ROADMAP.md): what comes next and what is missing.
 

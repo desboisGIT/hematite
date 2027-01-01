@@ -47,6 +47,24 @@ priv fn gather<T: Element + Copy + std.Storable>(v: View<T>, at: u64, chosen: [i
         // What one position holds is a single block if it is dense. Copying it whole pays off from about 12 values.
         let dense_tail = dense_steps(after, steps[at + 1..])
         let short = dense_tail && inner < 12
+        if inner == 1 && step == 1 {
+            let width = v.shape()[at]
+            for i in 0..outer {
+                let base = offset_at(v.layout.base, before, steps[0..at], i)
+                // One value per position. Gather a block before extending the output.
+                let row = v.data[base.to_u64()..base.to_u64() + width]
+                let j: u64 = 0
+                while chosen.len() - j >= 16 {
+                    let picks = chosen[j..j + 16]
+                    let block: [T; 16] = [row[0]; 16]
+                    for k in 0..16u64 { block[k] = row[picks[k].to_u64()] }
+                    data.items.copy_from_slice(data.len(), block, 0, 16)
+                    j += 16
+                }
+                for p in chosen[j..] { data.push(row[p.to_u64()]) }
+            }
+            return Tensor { data, dims }
+        }
         for i in 0..outer {
             let base = offset_at(v.layout.base, before, steps[0..at], i)
             for p in chosen {
@@ -70,6 +88,7 @@ priv fn gather<T: Element + Copy + std.Storable>(v: View<T>, at: u64, chosen: [i
 priv fn target<T: Element + Copy + std.Storable>(t: Tensor<T>, slices: [Slice]) -> Layout fails { Error } {
     if slices.len() > t.rank() { fail .Rank { expected: t.rank(), actual: slices.len() } }
     let v = t.view()
+    if slices.len() == 1 { return v.slice(0, slices[0])?.layout.clone() }
     let layout = v.layout.clone()
     for i in 0..slices.len() {
         let one = View { data: v.data, layout: layout.clone() }.slice(i.to_i64(), slices[i])?
@@ -83,6 +102,14 @@ priv fn target<T: Element + Copy + std.Storable>(t: Tensor<T>, slices: [Slice]) 
 pub fn Tensor.assign<T: Element + Copy + std.Storable>(mut t: Tensor<T>, slices: [Slice], source: View<T>) fails { Error } {
     let to = target(t, slices)?
     let steps = expand_steps(source.shape(), source.strides(), Axes.view_of(to.dims))?
+    if to.count == 0 { return }
+    // A row assigned to a one-row slice is dense even with an extra leading axis.
+    // Check the expanded strides so a repeated value never becomes a block copy.
+    let shape = Axes.view_of(to.dims)
+    if dense_steps(shape, Axes.view_of(steps)) && dense_steps(shape, Axes.view_of(to.steps)) {
+        t.data.items.copy_from_slice(to.base.to_u64(), source.data, source.layout.base.to_u64(), to.count)
+        return
+    }
     for i in 0..to.count {
         let from = offset_at(source.layout.base, Axes.view_of(to.dims), Axes.view_of(steps), i).to_u64()
         t.data[offset_at(to.base, Axes.view_of(to.dims), Axes.view_of(to.steps), i).to_u64()] = source.data[from]

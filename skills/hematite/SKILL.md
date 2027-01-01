@@ -12,7 +12,7 @@ New in v0.6.0 are masked attention, batch normalization, FFTs, `einsum`, stacked
 Call methods directly on tensors, as in `x.cos().scale(-0.5)?.shift(0.5)?`.
 Pass other tensors as views, as in `a.add(b.view())?`. Keep the owner alive for any borrowed result.
 
-One thread by default. No integer tensors, sorting or recurrent layers. For parallel [products](https://github.com/desboisGIT/hematite/blob/v0.6.0/examples/threads.blood)
+One thread by default. No integer tensors or recurrent layers. For parallel [products](https://github.com/desboisGIT/hematite/blob/v0.6.0/examples/threads.blood)
 or [reductions](https://github.com/desboisGIT/hematite/blob/v0.6.0/examples/reductions.blood), copy the corresponding example.
 
 ## Add it to a project
@@ -166,6 +166,7 @@ If you already have a view, pass it as is. Use `let rng = std.rand.seeded(7)` fo
 | Spread per column, sample estimate | `x.stddev_axis(0, 1)?`, `x.variance_axis(0, 1)?` |
 | Standardize nonconstant columns | `x.sub(means.view())?.div(sd.view())?` with the means above and `let sd = x.stddev_axis(0, 1, .Keep)?` |
 | Column covariance or correlation | `x.covariance()?`, `x.correlation()?` |
+| Sort, or the positions that sort | `x.sort(0)?`, `x.argsort()?` gives `Indices`. NaN last |
 | Position of the largest value | `x.argmax()?` gives u64, `x.argmax_axis(1)?` gives `Indices` |
 | Condition, then choose | `x.compare(.Gt, limit.view())?.where(x.view(), y.view())?`. Use `let limit = hematite.Tensor.scalar<f64>(0.0)` for zero |
 | Find or replace bad values | `x.is_finite().all()`, `x.is_finite().where(x.view(), y.view())?` |

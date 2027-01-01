@@ -17,13 +17,18 @@
 - Use `einsum` on one or two arrays or graph nodes. Differentiate variance, standard deviation, cumulative sums and pairwise minima and maxima.
 - Solve and factor stacks of matrices. Transform real or complex signals along any axis. Interpolate, convolve, correlate, take weighted means and integrate by the trapezoid rule.
 - Read and write [text tables](docs/API.md#tables-as-text) and [NumPy archives](docs/API.md#several-arrays-in-one-file). The reader also accepts compressed archives.
+- Sort an array along any axis, or get the positions that sort it, with `sort` and `argsort`. By [@Nitjsefnie](https://github.com/Nitjsefnie), who also added medians and quantiles.
+- Read tables with empty fields: `missing` gives the value to put there. By [@Pragadhishnitt](https://github.com/Pragadhishnitt).
 - Shuffle rows, sample with weights and draw integers, exponential, gamma, Poisson or binomial values.
 - Count unique values, combine sets and build histograms. Skip NaNs in statistics, take products and reduce masks by axis. Masks and indices now have `len()`.
-- [@Nitjsefnie](https://github.com/Nitjsefnie) added medians and quantiles. [@CodewChinmay](https://github.com/CodewChinmay) added `allclose`, rounding, signs and `hypot` for arrays, plus hyperbolic and inverse trigonometric functions for arrays and graphs.
+- [@CodewChinmay](https://github.com/CodewChinmay) added `allclose`, rounding, signs and `hypot` for arrays, plus hyperbolic and inverse trigonometric functions for arrays and graphs.
 
 ### Faster
 
-- On an Apple M4, [twelve programs](benchmarks/programs/README.md) took 0.77 times NumPy's time at the median, down from 1.32. The spectrogram still took twice NumPy's time.
+- On an Apple M4, [twelve programs](benchmarks/programs/README.md) took PROGRAMS times NumPy's time at the median, down from 1.32.
+- SPEEDTASKS
+- On the M4, 512-row `eigen_symmetric` takes a third of the time and `svd` two fifths. `solve`, `inverse` and `cholesky` take three fifths to three quarters. See [the measurements](benchmarks/README.md#equations-and-factorizations-against-numpy).
+- `take` of columns, `argmax_axis` along rows, `expm1`, `pow`, `log1p`, `tan`, `hypot` and the f32 versions of `exp`, `log`, `sin` and `cos` are faster too. [The log](docs/ENGINEERING.md) has every number.
 - Views with up to four axes store their shape and strides inline. Large [reductions](examples/reductions.blood) can use several threads.
 - [@tedin7](https://github.com/tedin7) added direct paths for squares, copies and reciprocals in `pow`.
 

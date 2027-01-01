@@ -3644,3 +3644,144 @@ For alpha below 1 a draw includes a factor u^(1/alpha). With seed 7, alpha 0.001
 scaling, giving zero instead of about 1.02525e-80. When the exponent is below -708 and the scale exceeds one, multiply each of the
 draw and scale by the square root of the factor before multiplying them together. Other lanes keep the original order and the random
 stream is unchanged.
+
+## 2027-01-01 · Taking columns on a Ryzen 7 7700X
+
+For a unit stride with one element per position, take one slice of the row and
+gather 16 values at a time. This removes a slice and a push per element. A
+first trial inside the outer loop took 480 and 592 µs at 1024². Moving the
+decision outside keeps the original loop for larger items.
+
+Blood 0.0.30 release, Linux x86-64-v3, cores 0–7, nice 19. We restricted the
+survey to row argmax, both takes and copying alternate columns. We measured
+both changes together against fed7cf5, alternating the order over three pairs
+of runs. Median of 21 samples in µs, before and after, f32 then f64.
+
+| Size | f32 before | f32 after | f64 before | f64 after |
+|---|---:|---:|---:|---:|
+| 128² | 15.43 | 6.26 | 15.62 | 6.42 |
+| 1024² | 995.71 | 395.13 | 1068.13 | 455.17 |
+
+## 2027-01-01 · Finding the first extreme on the same Ryzen
+
+After the first pass, the winning block of up to 512 values was searched
+one element at a time. Skip whole vectors with no match, then find the first
+equal element in order. Opposite signed zeros still tie and NaNs still
+return during the first pass. Row argmax in the same runs, in µs.
+
+| Size | f32 before | f32 after | f64 before | f64 after |
+|---|---:|---:|---:|---:|
+| 128² | 3.10 | 1.70 | 4.20 | 2.49 |
+| 1024² | 140.57 | 53.75 | 217.67 | 98.32 |
+
+On an Apple M4 both changes help too. Two runs of the survey for each version, by turns, in µs for f64 at 1024²: taking columns went from 1053 to 275
+and row argmax from 226 to 185. Against NumPy that is 0.15 and 0.33 of its time there.
+
+## 2027-01-01 · Array expm1 on a Ryzen 7 7700X
+
+Both types use four f64 lanes, the exponent index, scale and polynomial from
+`exp`, and the same lanes for tails and slices. Subtract one before scaling
+by adding 1 - 2^-n to the reduced argument. For f64 keep the lost terms
+of both additions and split ln(2) so its high part times n is exact.
+Squaring the rounded remainder gave 1.052 ulp near 0.34812. Dropping
+the square of the low part gave 172.095 ulp near 708.75. Keep both parts
+through the quadratic term. Below -38 return -1. Above 709 and for NaN
+keep Blood's scalar call. Preserve both signs of zero.
+
+On 400,000 generated f64 values against 85-digit Decimal the largest
+error went from 0.784622 to 0.674639 ulp, and another 200,000 gave 0.675302. 4,517 results moved one step.
+The sample includes both sides of reduction boundaries, tiny inputs,
+large negatives and overflow. For every f32 bit pattern the peak against
+Blood's scalar f64 result was 0.499999999 ulp or less before and after.
+All non-NaN f32 bits matched. To repeat with 120 digits, run
+`make check-curves CURVES_COUNT=400000 CURVES_STRIDE=1`.
+Graphs still differentiate with exp. Array tanh and sinh call Blood directly.
+Selecting the larger addend first for the log1p correction gave no clear
+gain (f32 1.325 to 1.340 ms, f64 1.862 to 1.854 ms), so keep the old sum.
+
+Ubuntu, Blood 0.0.30 release, one thread pinned to CPU 4, nice 19,
+load 1.84, 2.05, 1.77. Median ms of 14 allocating calls or batches per
+build, two runs in reverse order. Survey inputs at 1024 squared, jobs
+10, 11, 12 and 16, plus Portable x.matmul(y) on the same square arrays.
+Each pair gives default and BLOOD_CPU=native with identical source.
+
+| Function | f32 before | f32 after | f64 before | f64 after |
+|---|---:|---:|---:|---:|
+| exp | 0.314 / 0.299 | 0.309 / 0.351 | 0.946 / 0.998 | 0.986 / 0.956 |
+| log | 0.377 / 0.312 | 0.400 / 0.372 | 1.656 / 1.187 | 1.808 / 1.193 |
+| expm1 | 3.344 / 3.327 | 1.382 / 1.335 | 3.111 / 3.072 | 1.654 / 1.248 |
+| tan | 1.299 / 1.199 | 1.352 / 1.286 | 2.447 / 2.082 | 2.555 / 2.103 |
+| matmul | 17.262 / 17.603 | 17.869 / 17.366 | 31.790 / 34.243 | 32.889 / 34.454 |
+
+On an Apple M4, two runs of the survey for each version by turns, 1024 squared, f64: `expm1` went from 3.12 to 1.8 ms, from 1.35 to 0.80 of NumPy's time,
+and in f32 from 1.45 to 0.61 of it. `exp` and `log1p` kept their time.
+
+## 2027-01-02 · Missing fields in text tables
+
+`Tensor.from_text` accepts an optional f64 replacement after `skip_rows`. Narrow it once with
+`Element.narrow<T>` and insert it only when trimming leaves a field empty. This keeps numeric text
+on the existing parser path and makes f32 replacements follow the same narrowing rule as other
+element conversions. A missing replacement leaves empty fields on the existing `.TextNumber` path.
+
+Explicit separators retain empty fields after trimming spaces and tabs around each field, including
+whitespace-only fields. The space separator still consumes each run of spaces and tabs as one
+separator, so repeated blanks do not become missing columns. Blank and comment-only lines continue
+to be skipped.
+
+## 2027-01-02 · Sorting along an axis
+
+- **The keys of `unique`.** Each value becomes a u64 with the same order, for f32 too, and `sort_u64` sorts one group at a time in a buffer that all
+  groups share. -0 and +0 have one key, so `sort` takes the zeros from the input in their order. Its result is therefore always the values at the
+  positions of `argsort`. NaNs come out as one quiet NaN.
+- **`argsort` sorts pairs** of key and position. The position decides between equal keys, so the order is stable whatever sort Blood uses.
+- **Checks.** Every layout and axis against an insertion sort, and NumPy's `sort` and `argsort` with `kind="stable"`, with ties, NaN, infinities and both
+  zeros.
+- No timings were taken. A u32 key for f32, as `unique` has, is not tried.
+
+## 2027-01-01 · Spectrogram windows and magnitude
+
+On an Apple M4 with one thread, the unchanged spectrogram took 242.7 µs at
+`360ba0e`, 131.3 µs after these changes and 125.5 µs in NumPy 2.6.0.
+Blood 0.0.30 release builds took turns over six rounds of 120 ms each per program.
+The twelve programs wrote identical NumPy files before and after. The largest
+increase among the other eleven was 1.3% for `components`.
+
+Median µs per step alone on the same inputs. Each round kept nine batches of
+500 calls after one warm-up batch. These timings exclude the previous steps,
+so their sum need not equal a whole call.
+
+| Step | Before | After | NumPy |
+|---|---:|---:|---:|
+| Make frames | 87.61 | 13.25 | 3.36 |
+| Hann window | 0.75 | 0.73 | 2.75 |
+| Multiply frames by window | 6.75 | 7.44 | 13.84 |
+| Real FFT | 37.18 | 37.66 | 32.96 |
+| Magnitude | 41.80 | 39.27 | 27.33 |
+| Window energy | 0.15 | 0.13 | 0.35 |
+| Square | 2.17 | 2.09 | 1.96 |
+| Normalize | 1.92 | 1.85 | 2.71 |
+| Add floor | 1.89 | 1.87 | 2.35 |
+| Logarithm | 31.96 | 30.93 | 38.61 |
+| Scale to decibels | 1.80 | 1.76 | 2.37 |
+
+NumPy makes an overlapping view. Hematite copies 127 windows. Each `assign`
+used to find two offsets per sample by division. Now it checks the strides
+after broadcasting and copies a dense interval at once. That alone took
+15 to 16 µs for all windows. A single slice also skips two layout copies.
+Repeated values and reversed rows keep the original loop.
+
+For dense inputs `hypot` computes two groups of four before storing either.
+It keeps the correction for rounding in each square and in the square root.
+At the first unusual group it resumes the old loop. NumPy's complex magnitude
+is still faster. The FFT and logarithm are unchanged. Hematite uses the natural
+logarithm and a different final scale from NumPy's base ten logarithm.
+
+Generated tests compare bytes in both types with offsets, empty and singleton
+axes, tails, reversed and repeated values, NaN and infinity. I did not time
+other processors or the full programs in f32.
+
+The survey binaries had identical machine code (`otool -t`). Neither changed
+function is in the survey. Across 336 cases the median ratio was 0.99 and
+1.01 with the order reversed. Individual times varied by more than 5%.
+For example, taking rows of a 1024 square f64 matrix took twice as long in
+the first run and 0.98 times as long in the repeat.

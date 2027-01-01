@@ -1,0 +1,100 @@
+namespace hematite
+
+// The stable order of one group, by insertion.
+priv fn plain_argsort<T: Element + Copy + std.Storable>(xs: [T]) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..xs.len() {
+        let x = Element.wide<T>(xs[i])
+        order.push(i)
+        let k = i
+        // A smaller or equal value stays in front. A NaN never moves forward.
+        while k > 0 && !x.is_nan() && !(Element.wide<T>(xs[order[k - 1]]) <= x) {
+            order.swap(k, k - 1)
+            k -= 1
+        }
+    }
+    order
+}
+
+priv fn check_sort<T: Element + Copy + std.Storable>(v: View<T>, axis: i64) fails { Error } {
+    let shape = v.shape().to_vec()
+    let at = axis_index(axis, shape.len())?
+    let n = shape[at]
+    let inner = volume(shape[at + 1..])?
+    let sorted = v.sort(axis)?
+    let order = v.argsort(axis)?
+    assert sorted.shape().to_vec() == shape && order.shape().to_vec() == shape
+    if v.is_empty() { return }
+    for outer in 0..v.len() / n / inner {
+        for k in 0..inner {
+            let xs: Vec<T> = []
+            for i in 0..n { xs.push(flat(v, (outer * n + i) * inner + k)) }
+            let want = plain_argsort(xs)
+            for i in 0..n {
+                let place = (outer * n + i) * inner + k
+                assert order.as_slice()[place] == want[i]
+                let x = Element.wide<T>(sorted.as_slice()[place])
+                let y = Element.wide<T>(xs[want[i]])
+                assert x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan())
+            }
+        }
+    }
+}
+
+test "sorting keeps ties in order, puts NaN last and leaves the input alone" {
+    let nan = std.f64.NAN
+    let a = Tensor.from_vec<f64>([2, 4], [3.0, nan, -1.0, 3.0, 0.0, 2.0, -0.0, std.f64.NEG_INFINITY])?
+    let v = a.view()
+    assert v.argsort()?.as_slice().to_vec() == [2, 0, 3, 1, 3, 0, 2, 1]
+    assert v.argsort(0)?.as_slice().to_vec() == [1, 1, 0, 1, 0, 0, 1, 0]
+    assert v.select(0, 1)?.sort()?.into_vec() == [std.f64.NEG_INFINITY, 0.0, -0.0, 2.0]
+    // The zeros keep their signs in input order, also backwards.
+    let row = v.select(0, 1)?.sort()?
+    assert row.get([1])?.to_bits() == 0 && row.get([2])?.to_bits() != 0
+    let back = v.select(0, 1)?.slice(0, Slice { step: -1 })?
+    assert back.sort()?.get([1])?.to_bits() != 0
+    assert back.argsort()?.as_slice().to_vec() == [0, 1, 3, 2]
+    assert a.get([0, 0])? == 3.0 && a.get([0, 1])?.is_nan()
+}
+
+test "sorting takes empty and single axes and refuses an axis that is not there" {
+    let e = Tensor.zeros<f64>([2, 0, 3])?
+    for axis in -3i64..3 {
+        assert e.view().sort(axis)?.shape().to_vec() == [2, 0, 3]
+        assert e.view().argsort(axis)?.shape().to_vec() == [2, 0, 3]
+        assert e.view().argsort(axis)?.len() == 0
+    }
+    assert (try e.view().sort(3)) is .Err(.Axis)
+    assert (try e.view().argsort(-4)) is .Err(.Axis)
+    let s = Tensor.scalar<f64>(1.0)
+    assert (try s.view().sort()) is .Err(.Axis)
+    assert (try s.view().argsort()) is .Err(.Axis)
+    let one = Tensor.from_vec<f64>([1, 2], [5.0, 4.0])?
+    assert one.view().sort(0)?.into_vec() == [5.0, 4.0]
+    assert one.view().argsort(0)?.as_slice().to_vec() == [0, 0]
+}
+
+priv fn generated_sorts<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let shape = [t.pick(8), t.pick(10)]
+    let a = Tensor.from_vec<T>(shape, tied<T>(shape[0] * shape[1], 1 + t.pick(40), mut t))?
+    let v = arranged(a, t.pick(6))?
+    let rank = v.rank().to_i64()
+    for axis in -rank..rank { check_sort(v, axis)? }
+}
+
+test "sort and argsort agree with an insertion sort in every layout" (seed: u64, mut t: std.Tape) {
+    generated_sorts<f64>(mut t)?
+    generated_sorts<f32>(mut t)?
+}
+
+priv fn long_sorts<T: Element + Copy + std.Storable>(kinds: u64, mut t: std.Tape) fails { Error } {
+    let a = Tensor.from_vec<T>([2, 500], tied<T>(1000, kinds, mut t))?
+    check_sort(a.view().slice(1, Slice { step: -1 })?, 1)?
+    check_sort(a.view().transpose()?, 0)?
+}
+
+// Blood sorts longer lists in another way than short ones.
+test "sort and argsort agree with an insertion sort for longer groups" (seed: u64, mut t: std.Tape) {
+    long_sorts<f64>(2000, mut t)?
+    long_sorts<f32>(5, mut t)?
+}

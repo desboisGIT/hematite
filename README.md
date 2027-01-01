@@ -35,7 +35,7 @@ Save it as `main.blood`, use the name of your package as the namespace, and run 
 
 Tested on Blood 0.0.28 and 0.0.30. Blood is pre-alpha. See [what is missing](docs/NUMPY.md).
 
-**Limits** · No GPU, only `f32` and `f64`, no recurrent layers. One thread by default. Copy the [product](examples/threads.blood) or [reduction](examples/reductions.blood) example for more threads.
+**Limits** · No GPU, only `f32` and `f64`, no integer arrays, no recurrent layers. One thread by default. Copy the [product](examples/threads.blood) or [reduction](examples/reductions.blood) example for more threads.
 
 Call methods directly on tensors. Pass other tensors as views, as in `a.add(b.view())?`. In graph calls, pass nodes.
 
@@ -44,6 +44,7 @@ Call methods directly on tensors. Pass other tensors as views, as in `a.add(b.vi
 | Matrix product, broadcasting | `a.matmul(b.view())?`, `x.sub(means.view())?` |
 | Mean, standard deviation, correlation | `x.reduce_axis(0, .Mean)?`, `x.stddev_axis(0, 1)?`, `x.correlation()?` |
 | Least squares, linear systems, SVD | `a.least_squares(b.view())?.x`, `a.solve(b.view())?`, `a.svd()?` |
+| Sorting | `x.sort(0)?`, `x.argsort()?` |
 | Slices, masks, argmax | `x.slice(0, hematite.Slice { step: 2 })?`, `x.compare(.Gt, limit.view())?`, `x.argmax_axis(1)?` |
 | Gradients of your own function | `g.gradient(loss, [weight_node])?` with a `hematite.Graph` |
 | Layers and losses | `g.conv2d(x, filters)?`, `g.layer_norm(x)?`, `g.dropout(x, 0.1, mut rng)?`, `g.cross_entropy(scores, classes)?` |
@@ -63,7 +64,7 @@ and [where NumPy is faster](#evidence-and-limits).
 
 - Train with [batch normalization](docs/TRAINING.md#use-batch-normalization) and [masked attention](docs/TRAINING.md#use-attention).
 - Use `einsum`, solve [stacks of matrices](docs/API.md#stacks-of-matrices) and run [Fourier transforms](docs/API.md#fourier-transforms).
-- Read and write numeric text tables and NumPy `.npz` archives.
+- Sort along any axis. Read and write numeric text tables and NumPy `.npz` archives.
 
 <a href="docs/ROADMAP.md"><img src="site/roadmap.png" width="838" alt="Roadmap as a drill core: v0.1 arrays, v0.2 science, v0.3 f32 and linear algebra, v0.4 automatic differentiation, v0.5 neural networks, later GPU."></a>
 
@@ -167,7 +168,8 @@ Save it as `xor.blood` beside `main.blood` and run `blood run --release examples
 loading weights. [The API](docs/API.md#training-a-model) has the exact rules.
 
 **How well it works.** The [convolutional digit reader](examples/images) trains, saves, loads and predicts in Blood. Over five seeds it read
-336 to 341 of 360 unseen digits, 93.83% on average. Median training time was 262 ms on one thread of an Apple M4.
+336 to 341 of 360 unseen digits, 93.83% on average. The same network in PyTorch read the same number for each seed.
+PyTorch was faster: training took 262 ms in Blood and 227 ms in PyTorch, at the median on one thread of an Apple M4.
 See the [raw results](benchmarks/results/apple-m4-images.json) and [how we measured](examples/images/README.md#five-seeds-on-apple-m4).
 
 ## Use it in your library
@@ -175,6 +177,9 @@ See the [raw results](benchmarks/results/apple-m4-images.json) and [how we measu
 You can depend on Hematite without passing anything on to your users: it asks for no
 capabilities and no FFI. `View.from_slice` borrows a buffer. `Tensor.into_vec` returns the owned values.
 The application picks the matrix backend. If something stops you, [open an issue](https://github.com/desboisGIT/hematite/issues) with the call you were missing.
+
+Some solvers come from [blood-numerics](https://github.com/gamenerds/blood-numerics), which Hematite installs for you.
+That project also has packages for sparse matrices and other SciPy-style work.
 
 ## Choosing a backend
 

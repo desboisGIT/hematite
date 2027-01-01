@@ -115,3 +115,17 @@ test "the position of one extreme or NaN is found at every place" {
         }
     }
 }
+
+test "the first tied extreme wins across vectors and blocks" (seed: u64, mut t: std.Tape) {
+    let n = 64 + t.pick(1100)
+    let first = t.pick(n - 1)
+    let second = first + 1 + t.pick(n - first - 1)
+    let xs = Vec.filled(n, -1.0f64)
+    let ys = Vec.filled(n, 1.0f32)
+    xs[first] = -0.0
+    xs[second] = 0.0
+    ys[first] = 0.0f32
+    ys[second] = -0.0f32
+    check_positions(xs)?
+    check_positions(ys)?
+}

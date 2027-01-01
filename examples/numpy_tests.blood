@@ -696,6 +696,22 @@ test "numpy where" {
     close(got.as_slice(), [-2.0, 5.0])
 }
 
+test "numpy argsort" {
+    let p = hematite.Tensor.from_vec<f64>([2], [-2.0, 1.0])?
+    let x = p.view()
+    let got = x.argsort()?
+    assert got.shape() == [2]
+    assert got.as_slice() == [0, 1]
+}
+
+test "numpy sort" {
+    let p = hematite.Tensor.from_vec<f64>([2], [-2.0, 1.0])?
+    let x = p.view()
+    let got = x.sort()?
+    assert got.shape() == [2]
+    close(got.as_slice(), [-2.0, 1.0])
+}
+
 test "numpy isfinite" {
     let special = hematite.Tensor.from_vec<f64>([3], [std.f64.NAN, std.f64.INFINITY, 1.0])?
     let z = special.view()
