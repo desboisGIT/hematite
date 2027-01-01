@@ -115,3 +115,76 @@ test "matmul gives the same result through the portable provider" {
         assert d.get([0, 2, 0])? == 70.0
     }
 }
+
+// One value of c, one product at a time in the order of the kernels. Every `split` products the sum goes to c. In the part of c that
+// whole tiles do not cover, the sum is first multiplied by alpha and then added.
+priv fn plain_value<T: Kernel + Copy + std.Storable>(a: Operand<T>, i: u64, b: Operand<T>, j: u64, k: u64, alpha: T, mut c: [T], split: u64, aside: bool) {
+    let zero = Kernel.zero<T>()
+    let p: u64 = 0
+    while p < k {
+        let end = std.num.min(k, p + split)
+        let s = zero
+        while p < end {
+            s = Kernel.fused<T>(a.data[i * a.row + p * a.col], b.data[p * b.row + j * b.col], s)
+            p += 1
+        }
+        c[0] = if aside { Kernel.plus<T>(c[0], Kernel.fused<T>(alpha, s, zero)) } else { Kernel.fused<T>(alpha, s, c[0]) }
+    }
+}
+
+priv fn check_large<T: Kernel + Element + Copy + std.Storable>(mut t: std.Tape, rows: Option<u64>) fails { Error } {
+    let special = [0.0f64, -0.0, std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY, 1e300, 1e-300]
+    let width = Kernel.width<T>()
+    // Few columns, a vector, and sizes around each change of method.
+    // `rows` asks for a vector with more products than DEPTH.
+    let n = if rows is .Some(_) { 1 } else { [1u64, 1, 2, 5, 8, 17, 33, 70][t.pick(8)] }
+    let m = if rows is .Some(most) { 1 + t.pick(most) } else { [1 + t.pick(20), 90 + t.pick(20), 4 + t.pick(4)][t.pick(3)] }
+    let k = if rows is .Some(_) { 257 + t.pick(300) } else { [1 + t.pick(20), 250 + t.pick(20), 4 + t.pick(4)][t.pick(3)] }
+    if m <= 3 && n <= 3 && k <= 3 { return }
+    let rng = std.rand.seeded(t.pick(1000000))
+    let pad = t.pick(3)
+    let (ta, tb) = (t.pick(2) == 1, t.pick(2) == 1)
+    let (lda, ldb) = (if ta { m + pad } else { k + pad }, if tb { k + pad } else { n + pad })
+    let x = Tensor.normal<T>([if ta { k } else { m }, lda], mut rng)?
+    let y = Tensor.normal<T>([if tb { n } else { k }, ldb], mut rng)?
+    if t.pick(2) == 1 {
+        for _ in 0..3 {
+            let (i, j) = (t.pick(x.len()), t.pick(y.len()))
+            x.data[i] = Element.narrow<T>(special[t.pick(special.len())])
+            y.data[j] = Element.narrow<T>(special[t.pick(special.len())])
+        }
+    }
+    let a = operand(if ta { .Trans } else { .NoTrans }, x.as_slice(), lda)
+    let b = operand(if tb { .Trans } else { .NoTrans }, y.as_slice(), ldb)
+    let alpha = Element.narrow<T>([1.0f64, -1.0, 0.3][t.pick(3)])
+    let ldc = n + pad
+    let start = Tensor.normal<T>([m, ldc], mut rng)?
+    let c = start.view().to_tensor()
+    accumulate_large(a, b, m, n, k, alpha, mut c.data, ldc)
+    let small = b.col == 1 && m * n * k < PACK_FROM
+    for i in 0..m {
+        for j in 0..ldc {
+            let at = i * ldc + j
+            let aside = !small && (i >= m / ROWS * ROWS || j >= n / width * width)
+            if j < n { plain_value(a, i, b, j, k, alpha, mut start.data[at..at + 1], if small { k } else { DEPTH }, aside) }
+            let (u, v) = (Element.wide<T>(c.data[at]), Element.wide<T>(start.data[at]))
+            assert u.to_bits() == v.to_bits() || (u.is_nan() && v.is_nan())
+        }
+    }
+}
+
+test "every way through a product gives the bits of one value at a time" (seed: u64, mut t: std.Tape) {
+    check_large<f64>(mut t, .None)?
+    check_large<f32>(mut t, .None)?
+    check_large<f64>(mut t, .Some(40))?
+    check_large<f32>(mut t, .Some(40))?
+}
+
+test "a product that starts with zeros leaves the values beside it" {
+    let a: Vec<f64> = [1.0, 2.0, 3.0, 4.0]
+    provide { Portable } {
+        let c: Vec<f64> = [std.f64.NAN, std.f64.NAN, 7.0, std.f64.NAN, std.f64.NAN, 7.0]
+        blas.Blas.dgemm(.NoTrans, .NoTrans, 2, 2, 2, 1.0, a, 2, a, 2, 0.0, mut c, 3)?
+        assert c == [7.0, 10.0, 7.0, 15.0, 22.0, 7.0]
+    }
+}

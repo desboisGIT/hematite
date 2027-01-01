@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Faster: products with few columns, a matrix times a vector, arithmetic between an array and a row or a column, one number divided by an array, `hypot`, and `interp` with
+  positions in order. Results keep their bits. [Twelve whole programs](benchmarks/programs/README.md) now take 0.77 times NumPy's time by the median on an Apple M4, and 1.32 before.
+  One of them, a spectrogram, still takes twice NumPy's time.
 - New: array methods can be called on a tensor without `.view()`, as in `phase.cos().scale(-0.5)?.shift(0.5)?`.
   Other array arguments still take views. Existing calls keep their meaning.
 - New: `solve`, `inverse`, `cholesky`, `qr`, `svd` and `eigen_symmetric` take stacks of matrices, with any number of leading axes, like NumPy 2. `solve` broadcasts

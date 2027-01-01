@@ -24,6 +24,16 @@ python3 benchmarks/pull_request.py --base origin/main --head HEAD
 
 This compares commits, so commit your work first. [The log](../docs/ENGINEERING.md) has the measurements behind the limit.
 
+## Whole programs against NumPy
+
+[Twelve short programs](programs/README.md), from a spectrogram to k-means, written once with Hematite and once with NumPy. On an Apple M4 the median
+ratio is 0.77, so Hematite takes less time in most of them. The spectrogram is the slowest, at twice NumPy's time.
+
+```sh
+blood build --release --frozen benchmarks.programs.main -o build/run-programs
+python benchmarks/programs/compare.py
+```
+
 ## Everyday functions against NumPy
 
 Time of Hematite v0.5.1 divided by the time of NumPy 2.6.0, on an Apple M4 with one thread. Below 1.00, Hematite takes less time. The
@@ -33,6 +43,8 @@ arrays have 8 × 8, 128 × 128 and 1024 × 1024 values. Medians of 14 samples ([
 [the main goal of v0.6](../docs/ROADMAP.md#v06-speed-and-memory). Sums, means and standard deviations do more work than NumPy's, because they are compensated.
 We have not measured this on Linux or on an Intel or AMD processor.
 Sums and means over a whole array are faster since then. See [the log](../docs/ENGINEERING.md#whole-array-sums-in-lanes).
+So are `add a column`, `add a row` and `diff of rows`, which take between 0.4 and 0.9 times the time of before.
+See [the log](../docs/ENGINEERING.md#2027-01-01--whole-programs-as-fast-as-numpy-184).
 
 | Function | 8², f32 | 8², f64 | 128², f32 | 128², f64 | 1024², f32 | 1024², f64 | µs, 1024², f64 | NumPy |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|

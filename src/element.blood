@@ -13,6 +13,7 @@ pub trait Element {
     fn four(xs: [Self], at: u64) -> simd<f64, 4>
     fn unit(mut rng: std.rand.Rng) -> Self
     fn row(x: Row<Self>, op: Binary, y: Row<Self>, mut dst: [Self])
+    fn rows(x: Row<Self>, down: i64, op: Binary, y: Row<Self>, along: i64, width: u64, mut dst: [Self])
     fn update(mut dst: [Self], op: Binary, y: Row<Self>)
     fn size() -> u64
     fn precision() -> f64
@@ -86,7 +87,16 @@ impl Element for f64 {
     @inline(always)
     fn four(xs: [f64], at: u64) -> simd<f64, 4> { std.simd.f64x4.load_slice(xs, at) }
     fn unit(mut rng: std.rand.Rng) -> f64 { rng.unit() }
-    fn row(x: Row<f64>, op: Binary, y: Row<f64>, mut dst: [f64]) { row_f64(x, op, y, mut dst) }
+    fn row(x: Row<f64>, op: Binary, y: Row<f64>, mut dst: [f64]) { dense_f64(x.data[x.base.to_u64()..], op, y.data[y.base.to_u64()..], mut dst) }
+    fn rows(x: Row<f64>, down: i64, op: Binary, y: Row<f64>, along: i64, width: u64, mut dst: [f64]) {
+        // One loop for each operation, because a choice in every row takes long when rows are short.
+        match op {
+            .Add => rows_f64(x, down, .Add, y, along, width, mut dst),
+            .Sub => rows_f64(x, down, .Sub, y, along, width, mut dst),
+            .Mul => rows_f64(x, down, .Mul, y, along, width, mut dst),
+            .Div => rows_f64(x, down, .Div, y, along, width, mut dst),
+        }
+    }
     fn update(mut dst: [f64], op: Binary, y: Row<f64>) { update_f64(mut dst, op, y) }
     fn size() -> u64 { 8 }
     fn precision() -> f64 { std.f64.EPSILON }
@@ -128,6 +138,24 @@ priv fn apply_f64(a: simd<f64, 4>, op: Binary, b: simd<f64, 4>) -> simd<f64, 4> 
     }
 }
 
+// Two dense arrays. Apart from row_f64, because its other cases make this loop slower.
+@inline(never)
+priv fn dense_f64(xs: [f64], op: Binary, ys: [f64], mut dst: [f64]) {
+    // With equal lengths the loop needs one length check and not three.
+    let (a, b) = (xs[0..dst.len()], ys[0..dst.len()])
+    let i: u64 = 0
+    while dst.len() - i >= 4 {
+        let z = apply_f64(std.simd.f64x4.load_slice(a, i), op, std.simd.f64x4.load_slice(b, i))
+        std.simd.f64x4.store_slice(z, mut dst, i)
+        i += 4
+    }
+    while i < dst.len() {
+        dst[i] = element_f64(a[i], op, b[i])
+        i += 1
+    }
+}
+
+@inline(always)
 priv fn row_f64(x: Row<f64>, op: Binary, y: Row<f64>, mut dst: [f64]) {
     let i: u64 = 0
     // Hoist direction checks out of the hot loop for ordinary dense rows.
@@ -137,6 +165,20 @@ priv fn row_f64(x: Row<f64>, op: Binary, y: Row<f64>, mut dst: [f64]) {
         while dst.len() - i >= 4 {
             let z = apply_f64(std.simd.f64x4.load_slice(a, i), op, std.simd.f64x4.load_slice(b, i))
             std.simd.f64x4.store_slice(z, mut dst, i)
+            i += 4
+        }
+    } else if x.step == 1 && y.step == 0 {
+        let a = x.data[x.base.to_u64()..]
+        let b = std.simd.f64x4.splat(y.data[y.base.to_u64()])
+        while dst.len() - i >= 4 {
+            std.simd.f64x4.store_slice(apply_f64(std.simd.f64x4.load_slice(a, i), op, b), mut dst, i)
+            i += 4
+        }
+    } else if x.step == 0 && y.step == 1 {
+        let a = std.simd.f64x4.splat(x.data[x.base.to_u64()])
+        let b = y.data[y.base.to_u64()..]
+        while dst.len() - i >= 4 {
+            std.simd.f64x4.store_slice(apply_f64(a, op, std.simd.f64x4.load_slice(b, i)), mut dst, i)
             i += 4
         }
     } else if x.step.unsigned_abs() <= 1 && y.step.unsigned_abs() <= 1 {
@@ -149,6 +191,19 @@ priv fn row_f64(x: Row<f64>, op: Binary, y: Row<f64>, mut dst: [f64]) {
     while i < dst.len() {
         dst[i] = element_f64(scalar(x, i), op, scalar(y, i))
         i += 1
+    }
+}
+
+// Rows of `width` values that start `down` and `along` apart.
+@inline(always)
+priv fn rows_f64(x: Row<f64>, down: i64, op: Binary, y: Row<f64>, along: i64, width: u64, mut dst: [f64]) {
+    let (a, b) = (x, y)
+    let start: u64 = 0
+    while dst.len() - start >= width {
+        row_f64(a, op, b, mut dst[start..start + width])
+        start += width
+        a.base += down
+        b.base += along
     }
 }
 
@@ -175,9 +230,10 @@ priv fn update_f64(mut dst: [f64], op: Binary, y: Row<f64>) {
     }
 }
 
-// The same steps as row_f64 in a new buffer. ys holds one number, or as many values as xs.
+// The same steps as row_f64 in a new buffer. Either holds one number, or both hold as many values.
 priv fn new_f64(xs: [f64], op: Binary, ys: [f64]) -> Vec<f64> {
-    let out = Vec.with_capacity<f64>(xs.len())
+    let n = if ys.len() == 1 { xs.len() } else { ys.len() }
+    let out = Vec.with_capacity<f64>(n)
     let z: [f64; 16] = [0.0; 16]
     let i: u64 = 0
     if ys.len() == 1 {
@@ -185,6 +241,14 @@ priv fn new_f64(xs: [f64], op: Binary, ys: [f64]) -> Vec<f64> {
         while xs.len() - i >= 16 {
             let a = xs[i..i + 16]
             for j in 0..16u64 { z[j] = element_f64(a[j], op, b) }
+            out.items.copy_from_slice(i, z, 0, 16)
+            i += 16
+        }
+    } else if xs.len() == 1 {
+        let a = xs[0]
+        while ys.len() - i >= 16 {
+            let b = ys[i..i + 16]
+            for j in 0..16u64 { z[j] = element_f64(a, op, b[j]) }
             out.items.copy_from_slice(i, z, 0, 16)
             i += 16
         }
@@ -197,8 +261,8 @@ priv fn new_f64(xs: [f64], op: Binary, ys: [f64]) -> Vec<f64> {
             i += 16
         }
     }
-    while i < xs.len() {
-        out.push(element_f64(xs[i], op, if ys.len() == 1 { ys[0] } else { ys[i] }))
+    while i < n {
+        out.push(element_f64(if n > xs.len() { xs[0] } else { xs[i] }, op, if ys.len() == 1 { ys[0] } else { ys[i] }))
         i += 1
     }
     out
@@ -221,7 +285,16 @@ impl Element for f32 {
         std.simd.f64x4.from_array([s[0].to_f64(), s[1].to_f64(), s[2].to_f64(), s[3].to_f64()])
     }
     fn unit(mut rng: std.rand.Rng) -> f32 { (rng.next() >> 40).to_f32() / 16777216.0f32 }
-    fn row(x: Row<f32>, op: Binary, y: Row<f32>, mut dst: [f32]) { row_f32(x, op, y, mut dst) }
+    fn row(x: Row<f32>, op: Binary, y: Row<f32>, mut dst: [f32]) { dense_f32(x.data[x.base.to_u64()..], op, y.data[y.base.to_u64()..], mut dst) }
+    fn rows(x: Row<f32>, down: i64, op: Binary, y: Row<f32>, along: i64, width: u64, mut dst: [f32]) {
+        // One loop for each operation, because a choice in every row takes long when rows are short.
+        match op {
+            .Add => rows_f32(x, down, .Add, y, along, width, mut dst),
+            .Sub => rows_f32(x, down, .Sub, y, along, width, mut dst),
+            .Mul => rows_f32(x, down, .Mul, y, along, width, mut dst),
+            .Div => rows_f32(x, down, .Div, y, along, width, mut dst),
+        }
+    }
     fn update(mut dst: [f32], op: Binary, y: Row<f32>) { update_f32(mut dst, op, y) }
     fn size() -> u64 { 4 }
     fn precision() -> f64 { std.f32.EPSILON.to_f64() }
@@ -281,6 +354,24 @@ priv fn apply_f32(a: simd<f32, 8>, op: Binary, b: simd<f32, 8>) -> simd<f32, 8> 
     }
 }
 
+// Two dense arrays. Apart from row_f32, because its other cases make this loop slower.
+@inline(never)
+priv fn dense_f32(xs: [f32], op: Binary, ys: [f32], mut dst: [f32]) {
+    // With equal lengths the loop needs one length check and not three.
+    let (a, b) = (xs[0..dst.len()], ys[0..dst.len()])
+    let i: u64 = 0
+    while dst.len() - i >= 8 {
+        let z = apply_f32(std.simd.f32x8.load_slice(a, i), op, std.simd.f32x8.load_slice(b, i))
+        std.simd.f32x8.store_slice(z, mut dst, i)
+        i += 8
+    }
+    while i < dst.len() {
+        dst[i] = element_f32(a[i], op, b[i])
+        i += 1
+    }
+}
+
+@inline(always)
 priv fn row_f32(x: Row<f32>, op: Binary, y: Row<f32>, mut dst: [f32]) {
     let i: u64 = 0
     // Hoist direction checks out of the hot loop for ordinary dense rows.
@@ -290,6 +381,20 @@ priv fn row_f32(x: Row<f32>, op: Binary, y: Row<f32>, mut dst: [f32]) {
         while dst.len() - i >= 8 {
             let z = apply_f32(std.simd.f32x8.load_slice(a, i), op, std.simd.f32x8.load_slice(b, i))
             std.simd.f32x8.store_slice(z, mut dst, i)
+            i += 8
+        }
+    } else if x.step == 1 && y.step == 0 {
+        let a = x.data[x.base.to_u64()..]
+        let b = std.simd.f32x8.splat(y.data[y.base.to_u64()])
+        while dst.len() - i >= 8 {
+            std.simd.f32x8.store_slice(apply_f32(std.simd.f32x8.load_slice(a, i), op, b), mut dst, i)
+            i += 8
+        }
+    } else if x.step == 0 && y.step == 1 {
+        let a = std.simd.f32x8.splat(x.data[x.base.to_u64()])
+        let b = y.data[y.base.to_u64()..]
+        while dst.len() - i >= 8 {
+            std.simd.f32x8.store_slice(apply_f32(a, op, std.simd.f32x8.load_slice(b, i)), mut dst, i)
             i += 8
         }
     } else if x.step.unsigned_abs() <= 1 && y.step.unsigned_abs() <= 1 {
@@ -302,6 +407,19 @@ priv fn row_f32(x: Row<f32>, op: Binary, y: Row<f32>, mut dst: [f32]) {
     while i < dst.len() {
         dst[i] = element_f32(scalar(x, i), op, scalar(y, i))
         i += 1
+    }
+}
+
+// Rows of `width` values that start `down` and `along` apart.
+@inline(always)
+priv fn rows_f32(x: Row<f32>, down: i64, op: Binary, y: Row<f32>, along: i64, width: u64, mut dst: [f32]) {
+    let (a, b) = (x, y)
+    let start: u64 = 0
+    while dst.len() - start >= width {
+        row_f32(a, op, b, mut dst[start..start + width])
+        start += width
+        a.base += down
+        b.base += along
     }
 }
 
@@ -328,9 +446,10 @@ priv fn update_f32(mut dst: [f32], op: Binary, y: Row<f32>) {
     }
 }
 
-// The same steps as row_f32 in a new buffer. ys holds one number, or as many values as xs.
+// The same steps as row_f32 in a new buffer. Either holds one number, or both hold as many values.
 priv fn new_f32(xs: [f32], op: Binary, ys: [f32]) -> Vec<f32> {
-    let out = Vec.with_capacity<f32>(xs.len())
+    let n = if ys.len() == 1 { xs.len() } else { ys.len() }
+    let out = Vec.with_capacity<f32>(n)
     let z: [f32; 16] = [0.0; 16]
     let i: u64 = 0
     if ys.len() == 1 {
@@ -338,6 +457,14 @@ priv fn new_f32(xs: [f32], op: Binary, ys: [f32]) -> Vec<f32> {
         while xs.len() - i >= 16 {
             let a = xs[i..i + 16]
             for j in 0..16u64 { z[j] = element_f32(a[j], op, b) }
+            out.items.copy_from_slice(i, z, 0, 16)
+            i += 16
+        }
+    } else if xs.len() == 1 {
+        let a = xs[0]
+        while ys.len() - i >= 16 {
+            let b = ys[i..i + 16]
+            for j in 0..16u64 { z[j] = element_f32(a, op, b[j]) }
             out.items.copy_from_slice(i, z, 0, 16)
             i += 16
         }
@@ -350,8 +477,8 @@ priv fn new_f32(xs: [f32], op: Binary, ys: [f32]) -> Vec<f32> {
             i += 16
         }
     }
-    while i < xs.len() {
-        out.push(element_f32(xs[i], op, if ys.len() == 1 { ys[0] } else { ys[i] }))
+    while i < n {
+        out.push(element_f32(if n > xs.len() { xs[0] } else { xs[i] }, op, if ys.len() == 1 { ys[0] } else { ys[i] }))
         i += 1
     }
     out

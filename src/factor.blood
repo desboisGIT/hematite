@@ -127,10 +127,10 @@ priv fn add_panels(mut w: Panels, by: f64, mut c: [f64], at: u64, row: u64, m: u
                 let x = w.left[i * k..(i + ROWS) * k]
                 let to = at + i * row + j
                 if i + ROWS <= m && j + LEAF <= n {
-                    Kernel.tile<f64>(k, by, x, y, mut c[to..to + (ROWS - 1) * row + LEAF], row)
+                    Kernel.tile<f64>(k, by, x, ROWS, y, mut c[to..to + (ROWS - 1) * row + LEAF], row)
                 } else {
                     std.slice.fill(mut w.edge, 0.0)
-                    Kernel.tile<f64>(k, by, x, y, mut w.edge, LEAF)
+                    Kernel.tile<f64>(k, by, x, ROWS, y, mut w.edge, LEAF)
                     for r in 0..std.num.min(ROWS, m - i) {
                         for q in 0..std.num.min(LEAF, n - j) { c[to + r * row + q] += w.edge[r * LEAF + q] }
                     }
