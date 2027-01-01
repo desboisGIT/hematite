@@ -500,10 +500,16 @@ priv fn into_range(mut x: [f64]) -> i64 {
     k
 }
 
-// The same for the matrix of equations, whose values are never multiplied with each other. Only very small ones need it, because they
-// lose digits. The second result says whether elimination could overflow.
+// The same for the matrix of equations, whose values are never multiplied with each other. Very small ones
+// lose digits. Very large ones can overflow, and their answers can be too small to keep all digits. They are left alone when a value would
+// lose digits itself. The second result says whether elimination could still overflow.
 priv fn with_room(mut x: [f64], n: u64) -> (i64, bool) {
     let top = top_size(x)
+    if top >= LARGE {
+        for v in x { if v != 0.0 && v.abs() < 1.0e-269 { return (0, true) } }
+        stretch(mut x, -64)
+        return (64, may_overflow(top * 5.421010862427522e-20, n))
+    }
     if top > 1.0e-10 { return (0, may_overflow(top, n)) }
     (into_range(mut x), may_overflow(1.0, n))
 }

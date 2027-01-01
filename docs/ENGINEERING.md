@@ -3585,7 +3585,11 @@ A second review found four failures with values near the largest f64. The first 
 
 - **Look at the result and not at the input.** An overflow in elimination always leaves an infinity or NaN in the factors. An overflow after that always leaves one in the answer.
   When the largest value makes an overflow possible, we look at the factors. If one is not finite, all become NaN, and so does every answer from them. One look at the answers then finds both kinds.
-  Only these answers are computed again. This replaces the limit of 1e-150 and the division by 2^64 in `solve` and `inverse`.
+  Only columns with such a value are computed again. If the second answer is not finite either, the answer is out of range, and the finite values of the first one stay. We also tried to
+  replace single values. Two answers of a nearly singular matrix differ, and a mix of them was wrong.
+- **The division by 2^64 stays for values from 1e289 on.** It is now skipped only when a value is below 1e-269, and no longer below 1e-150. We first removed it. Then `solve` and `inverse` lost
+  digits when the answer was close to the smallest numbers. We saw this while an existing test failed with 256 seeds. That failure itself came from finite values that were replaced beside
+  an infinite one.
 - **The second try divides rows and columns by powers of two**, so that each has the same largest value. This value is 2^(1020 - n), because elimination can double it with every column. It is
   that high so that small values keep their digits. Right sides are solved one by one, in groups of similar size, and the answers are added.
 - **An error instead of a guess.** If a value would lose digits in the second try, or if that overflows too, the call fails with `NotConverged`. A new error would be clearer, but would break programs
@@ -3598,10 +3602,10 @@ A second review found four failures with values near the largest f64. The first 
 
 - `src/range_tests.blood` has the four failures inside matrices of 3 to 40 rows, also with rows and columns exchanged, in stacks, with one and with four right sides, and once through the gradient of `solve`.
 - `validation/linear.py` makes 1,500 systems of 1 to 6 rows with values of very mixed sizes. It puts each finite answer into the system in exact fractions. An infinity or NaN needs an exact answer
-  that is out of range, or so close that rounding decides. The largest error in 15 seeds is 1.2 units, with a limit of 10. About 70 of the 4,500 calls of `solve`, `inverse` and `determinant` are refused with `NotConverged`.
+  that is out of range, or so close that rounding decides. The largest error in 16 seeds is 1.2 units, with a limit of 10. Between 53 and 100 of the 4,500 calls of `solve`, `inverse` and `determinant` are refused with `NotConverged`.
 - This check also found the lost digits between columns, which the review had not seen.
-- 260 inputs below 1e289, from 1 to 100 rows and with stacks, gave the same bytes as before in all functions of the file.
-- We planted twelve faults. Four passed at first: column powers in `determinant`, the number of rows in the check, the second try of `least_squares`, and right sides of a stack. Each has a test now.
+- 260 inputs below 1e289, from 1 to 100 rows and with stacks, gave the same bytes as before in all functions of the file. `solve` and `inverse` below 16 rows kept the bits of blood-numerics in 1,024 generated cases.
+- We planted thirteen faults. Four passed at first: column powers in `determinant`, the number of rows in the check, the second try of `least_squares`, and right sides of a stack. Each has a test now.
 
 ### Times
 
@@ -3609,15 +3613,16 @@ Medians of five runs on an Apple M4, old and new program in turn, in microsecond
 
 | | Before | After |
 |---|---:|---:|
-| `solve`, 3 rows | 0.176 | 0.180 |
-| `solve`, 32 rows | 3.95 | 3.79 |
-| `solve`, 256 rows | 388 | 379 |
-| `solve`, 1000 systems of 3 rows | 93.6 | 83.9 |
-| `inverse`, 1000 matrices of 3 rows | 89.0 | 82.1 |
-| `determinant`, 3, 32 and 256 rows | 0.077, 2.97, 360 | 0.081, 3.12, 367 |
+| `solve`, 3 rows | 0.177 | 0.178 |
+| `solve`, 32 rows | 3.88 | 3.71 |
+| `solve`, 256 rows | 384 | 374 |
+| `solve`, 1000 systems of 3 rows | 92.9 | 83.7 |
+| `inverse`, 3 rows | 0.130 | 0.141 |
+| `inverse`, 1000 matrices of 3 rows | 89.2 | 82.3 |
+| `determinant`, 3, 32 and 256 rows | 0.076, 2.94, 355 | 0.080, 3.04, 365 |
 
-The first version took 8% longer for stacks of `inverse` and 11% longer for `determinant`. Reading several values at once in both checks removed most of it. `determinant` still takes 2 to 5% longer,
-because it did not look at the sizes before. An answer that needs the second try takes several times as long.
+The first version took 8% longer for stacks of `inverse` and 11% longer for `determinant`. Reading several values at once in both checks removed most of it. `determinant` still takes 3 to 5% longer,
+because it did not look at the sizes before. One `inverse` with 3 rows takes 11 ns longer. An answer that needs the second try takes several times as long.
 
 ### What stays wrong
 

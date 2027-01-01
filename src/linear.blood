@@ -147,7 +147,7 @@ priv fn solve_all<T: Element + Copy + std.Storable>(a: View<T>, count: u64, b: V
     if !all_finite(x) { finish_overflow(a, n, widened(b), mut x, columns, owners)? }
 }
 
-// Every overflow on the way leaves an infinity or NaN in x. Find those answers again with `solve_apart`. `sides` holds the right sides of all
+// Every overflow on the way leaves an infinity or NaN in x. Find those columns again with `solve_apart`. `sides` holds the right sides of all
 // answers, or one for all of them. Without `owners`, answer i belongs to matrix i.
 priv fn finish_overflow<T: Element + Copy + std.Storable>(a: View<T>, n: u64, sides: [f64], mut x: Vec<f64>, columns: u64, owners: [u64]) fails { Error } {
     let size = n * columns
@@ -158,7 +158,16 @@ priv fn finish_overflow<T: Element + Copy + std.Storable>(a: View<T>, n: u64, si
         let owner = if owners.is_empty() { i } else { owners[i] }
         let at = if shared { 0 } else { i * size }
         let y = solve_apart(one_matrix(a, owner), sides[at..at + size], n, columns) catch { e => fail refusal(e) }
-        let _ = std.slice.copy_from(mut part, y)
+        for c in 0..columns {
+            if all_finite(column_of(part, columns, c)) { continue }
+            // A column comes from one way only, because two answers of a nearly singular matrix can differ. If it is still not finite,
+            // the answer is out of range, and the finite values of the first way keep their bits.
+            let whole = all_finite(column_of(y, columns, c))
+            for j in 0..n {
+                let k = j * columns + c
+                if whole || !part[k].is_finite() { part[k] = y[k] }
+            }
+        }
     }
 }
 
