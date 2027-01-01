@@ -12,6 +12,12 @@ priv const WIDTH: u64 = 2048
 // Below this many multiplications packing costs more than it saves, unless
 // the rows of b are not contiguous.
 priv const PACK_FROM: u64 = 8192
+// From this many values on, filling c with zeros in one go is faster than one by one.
+priv const FILL_FROM: u64 = 16
+// So many values of b fit the second cache beside everything else.
+priv const NEAR: u64 = 16384
+// Up to this many columns of b, the left operand is read where it is.
+priv const FEW_COLUMNS: u64 = 32
 
 // One matrix operand after applying its transpose flag.
 @derive(Copy)
@@ -37,8 +43,13 @@ priv trait Kernel {
     /// c += alpha * x * b for a row x of k values, `step` apart. Rows of b are `ldb` apart.
     /// Sums stay in registers and c is written once.
     fn row_product(alpha: Self, x: [Self], step: u64, k: u64, b: [Self], ldb: u64, mut c: [Self])
-    /// c += alpha * a * b for one full tile of packed panels.
-    fn tile(depth: u64, alpha: Self, a: [Self], b: [Self], mut c: [Self], ldc: u64)
+    /// c += alpha * a * b for one full tile. Six values of a that lie side by side are `step` apart from the next six. b is a packed panel.
+    fn tile(depth: u64, alpha: Self, a: [Self], step: u64, b: [Self], mut c: [Self], ldc: u64)
+    /// The same for six rows of a that start `row` apart.
+    fn tile_rows(depth: u64, alpha: Self, a: [Self], row: u64, b: [Self], mut c: [Self], ldc: u64)
+    /// Sums over p of a[p * step + i] * x[p * gap], for 4 * fours neighbouring i.
+    fn column_sums(fours: u64, a: [Self], step: u64, x: [Self], gap: u64, depth: u64, mut sums: [Self; 16])
+    fn fused(x: Self, y: Self, z: Self) -> Self
 }
 
 priv impl Kernel for f64 {
@@ -80,66 +91,97 @@ priv impl Kernel for f64 {
             j += 1
         }
     }
-    @inline(never) @overflow(wrap)
-    fn tile(depth: u64, alpha: f64, a: [f64], b: [f64], mut c: [f64], ldc: u64) {
-        let zero = std.simd.f64x4.splat(0.0f64)
-        let s0l = zero
-        let s0h = zero
-        let s1l = zero
-        let s1h = zero
-        let s2l = zero
-        let s2h = zero
-        let s3l = zero
-        let s3h = zero
-        let s4l = zero
-        let s4h = zero
-        let s5l = zero
-        let s5h = zero
+    @inline(never)
+    fn tile(depth: u64, alpha: f64, a: [f64], step: u64, b: [f64], mut c: [f64], ldc: u64) { tile_f64(true, depth, alpha, a, step, b, mut c, ldc) }
+    @inline(never)
+    fn tile_rows(depth: u64, alpha: f64, a: [f64], row: u64, b: [f64], mut c: [f64], ldc: u64) { tile_f64(false, depth, alpha, a, row, b, mut c, ldc) }
+    @inline(always) @overflow(wrap)
+    fn column_sums(fours: u64, a: [f64], step: u64, x: [f64], gap: u64, depth: u64, mut sums: [f64; 16]) {
+        let s = [std.simd.f64x4.splat(0.0f64); 4]
         for p in 0..depth {
-            // One slice per step leaves one bounds check for each side.
-            let y = b[p * 8..p * 8 + 8]
-            let x = a[p * 6..p * 6 + 6]
-            let yl = std.simd.f64x4.load_slice(y, 0)
-            let yh = std.simd.f64x4.load_slice(y, 4)
-            let x0 = std.simd.f64x4.splat(x[0])
-            s0l = std.simd.f64x4.fma(x0, yl, s0l)
-            s0h = std.simd.f64x4.fma(x0, yh, s0h)
-            let x1 = std.simd.f64x4.splat(x[1])
-            s1l = std.simd.f64x4.fma(x1, yl, s1l)
-            s1h = std.simd.f64x4.fma(x1, yh, s1h)
-            let x2 = std.simd.f64x4.splat(x[2])
-            s2l = std.simd.f64x4.fma(x2, yl, s2l)
-            s2h = std.simd.f64x4.fma(x2, yh, s2h)
-            let x3 = std.simd.f64x4.splat(x[3])
-            s3l = std.simd.f64x4.fma(x3, yl, s3l)
-            s3h = std.simd.f64x4.fma(x3, yh, s3h)
-            let x4 = std.simd.f64x4.splat(x[4])
-            s4l = std.simd.f64x4.fma(x4, yl, s4l)
-            s4h = std.simd.f64x4.fma(x4, yh, s4h)
-            let x5 = std.simd.f64x4.splat(x[5])
-            s5l = std.simd.f64x4.fma(x5, yl, s5l)
-            s5h = std.simd.f64x4.fma(x5, yh, s5h)
+            let scale = std.simd.f64x4.splat(x[p * gap])
+            let y = a[p * step..p * step + 4 * fours]
+            for i in 0..fours { s[i] = std.simd.f64x4.fma(std.simd.f64x4.load_slice(y, 4 * i), scale, s[i]) }
         }
-        let scale = std.simd.f64x4.splat(alpha)
-        let r0 = 0
-        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s0l, std.simd.f64x4.load_slice(c, r0)), mut c, r0)
-        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s0h, std.simd.f64x4.load_slice(c, r0 + 4)), mut c, r0 + 4)
-        let r1 = ldc
-        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s1l, std.simd.f64x4.load_slice(c, r1)), mut c, r1)
-        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s1h, std.simd.f64x4.load_slice(c, r1 + 4)), mut c, r1 + 4)
-        let r2 = 2 * ldc
-        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s2l, std.simd.f64x4.load_slice(c, r2)), mut c, r2)
-        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s2h, std.simd.f64x4.load_slice(c, r2 + 4)), mut c, r2 + 4)
-        let r3 = 3 * ldc
-        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s3l, std.simd.f64x4.load_slice(c, r3)), mut c, r3)
-        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s3h, std.simd.f64x4.load_slice(c, r3 + 4)), mut c, r3 + 4)
-        let r4 = 4 * ldc
-        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s4l, std.simd.f64x4.load_slice(c, r4)), mut c, r4)
-        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s4h, std.simd.f64x4.load_slice(c, r4 + 4)), mut c, r4 + 4)
-        let r5 = 5 * ldc
-        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s5l, std.simd.f64x4.load_slice(c, r5)), mut c, r5)
-        std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s5h, std.simd.f64x4.load_slice(c, r5 + 4)), mut c, r5 + 4)
+        for i in 0..fours { std.simd.f64x4.store_slice(s[i], mut sums, 4 * i) }
     }
+    @inline(always)
+    fn fused(x: f64, y: f64, z: f64) -> f64 { x.fma(y, z) }
+}
+
+// `packed` is a constant at each call, so only one way to read a is compiled: six neighbours, `step` apart from the next six, or six rows `step` apart.
+@inline(always) @overflow(wrap)
+priv fn tile_f64(packed: bool, depth: u64, alpha: f64, a: [f64], step: u64, b: [f64], mut c: [f64], ldc: u64) {
+    let zero = std.simd.f64x4.splat(0.0f64)
+    let s0l = zero
+    let s0h = zero
+    let s1l = zero
+    let s1h = zero
+    let s2l = zero
+    let s2h = zero
+    let s3l = zero
+    let s3h = zero
+    let s4l = zero
+    let s4h = zero
+    let s5l = zero
+    let s5h = zero
+    let size = if packed { 0 } else { depth }
+    let row = if packed { 0 } else { step }
+    let r0 = a[0..size]
+    let r1 = a[row..row + size]
+    let r2 = a[2 * row..2 * row + size]
+    let r3 = a[3 * row..3 * row + size]
+    let r4 = a[4 * row..4 * row + size]
+    let r5 = a[5 * row..5 * row + size]
+    for p in 0..depth {
+        // One slice per step leaves one bounds check for each side.
+        let y = b[p * 8..p * 8 + 8]
+        let x: [f64; 6] = if packed {
+            let six = a[p * step..p * step + 6]
+            [six[0], six[1], six[2], six[3], six[4], six[5]]
+        } else {
+            [r0[p], r1[p], r2[p], r3[p], r4[p], r5[p]]
+        }
+        let yl = std.simd.f64x4.load_slice(y, 0)
+        let yh = std.simd.f64x4.load_slice(y, 4)
+        let x0 = std.simd.f64x4.splat(x[0])
+        s0l = std.simd.f64x4.fma(x0, yl, s0l)
+        s0h = std.simd.f64x4.fma(x0, yh, s0h)
+        let x1 = std.simd.f64x4.splat(x[1])
+        s1l = std.simd.f64x4.fma(x1, yl, s1l)
+        s1h = std.simd.f64x4.fma(x1, yh, s1h)
+        let x2 = std.simd.f64x4.splat(x[2])
+        s2l = std.simd.f64x4.fma(x2, yl, s2l)
+        s2h = std.simd.f64x4.fma(x2, yh, s2h)
+        let x3 = std.simd.f64x4.splat(x[3])
+        s3l = std.simd.f64x4.fma(x3, yl, s3l)
+        s3h = std.simd.f64x4.fma(x3, yh, s3h)
+        let x4 = std.simd.f64x4.splat(x[4])
+        s4l = std.simd.f64x4.fma(x4, yl, s4l)
+        s4h = std.simd.f64x4.fma(x4, yh, s4h)
+        let x5 = std.simd.f64x4.splat(x[5])
+        s5l = std.simd.f64x4.fma(x5, yl, s5l)
+        s5h = std.simd.f64x4.fma(x5, yh, s5h)
+    }
+    let scale = std.simd.f64x4.splat(alpha)
+    let to0 = 0
+    std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s0l, std.simd.f64x4.load_slice(c, to0)), mut c, to0)
+    std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s0h, std.simd.f64x4.load_slice(c, to0 + 4)), mut c, to0 + 4)
+    let to1 = ldc
+    std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s1l, std.simd.f64x4.load_slice(c, to1)), mut c, to1)
+    std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s1h, std.simd.f64x4.load_slice(c, to1 + 4)), mut c, to1 + 4)
+    let to2 = 2 * ldc
+    std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s2l, std.simd.f64x4.load_slice(c, to2)), mut c, to2)
+    std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s2h, std.simd.f64x4.load_slice(c, to2 + 4)), mut c, to2 + 4)
+    let to3 = 3 * ldc
+    std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s3l, std.simd.f64x4.load_slice(c, to3)), mut c, to3)
+    std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s3h, std.simd.f64x4.load_slice(c, to3 + 4)), mut c, to3 + 4)
+    let to4 = 4 * ldc
+    std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s4l, std.simd.f64x4.load_slice(c, to4)), mut c, to4)
+    std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s4h, std.simd.f64x4.load_slice(c, to4 + 4)), mut c, to4 + 4)
+    let to5 = 5 * ldc
+    std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s5l, std.simd.f64x4.load_slice(c, to5)), mut c, to5)
+    std.simd.f64x4.store_slice(std.simd.f64x4.fma(scale, s5h, std.simd.f64x4.load_slice(c, to5 + 4)), mut c, to5 + 4)
 }
 
 priv impl Kernel for f32 {
@@ -191,65 +233,106 @@ priv impl Kernel for f32 {
             j += 1
         }
     }
-    @inline(never) @overflow(wrap)
-    fn tile(depth: u64, alpha: f32, a: [f32], b: [f32], mut c: [f32], ldc: u64) {
-        let zero = std.simd.f32x8.splat(0.0f32)
-        let s0l = zero
-        let s0h = zero
-        let s1l = zero
-        let s1h = zero
-        let s2l = zero
-        let s2h = zero
-        let s3l = zero
-        let s3h = zero
-        let s4l = zero
-        let s4h = zero
-        let s5l = zero
-        let s5h = zero
+    @inline(never)
+    fn tile(depth: u64, alpha: f32, a: [f32], step: u64, b: [f32], mut c: [f32], ldc: u64) { tile_f32(true, depth, alpha, a, step, b, mut c, ldc) }
+    @inline(never)
+    fn tile_rows(depth: u64, alpha: f32, a: [f32], row: u64, b: [f32], mut c: [f32], ldc: u64) { tile_f32(false, depth, alpha, a, row, b, mut c, ldc) }
+    @inline(always) @overflow(wrap)
+    fn column_sums(fours: u64, a: [f32], step: u64, x: [f32], gap: u64, depth: u64, mut sums: [f32; 16]) {
+        let s = [std.simd.f32x4.splat(0.0f32); 4]
         for p in 0..depth {
-            // One slice per step leaves one bounds check for each side.
-            let y = b[p * 16..p * 16 + 16]
-            let x = a[p * 6..p * 6 + 6]
-            let yl = std.simd.f32x8.load_slice(y, 0)
-            let yh = std.simd.f32x8.load_slice(y, 8)
-            let x0 = std.simd.f32x8.splat(x[0])
-            s0l = std.simd.f32x8.fma(x0, yl, s0l)
-            s0h = std.simd.f32x8.fma(x0, yh, s0h)
-            let x1 = std.simd.f32x8.splat(x[1])
-            s1l = std.simd.f32x8.fma(x1, yl, s1l)
-            s1h = std.simd.f32x8.fma(x1, yh, s1h)
-            let x2 = std.simd.f32x8.splat(x[2])
-            s2l = std.simd.f32x8.fma(x2, yl, s2l)
-            s2h = std.simd.f32x8.fma(x2, yh, s2h)
-            let x3 = std.simd.f32x8.splat(x[3])
-            s3l = std.simd.f32x8.fma(x3, yl, s3l)
-            s3h = std.simd.f32x8.fma(x3, yh, s3h)
-            let x4 = std.simd.f32x8.splat(x[4])
-            s4l = std.simd.f32x8.fma(x4, yl, s4l)
-            s4h = std.simd.f32x8.fma(x4, yh, s4h)
-            let x5 = std.simd.f32x8.splat(x[5])
-            s5l = std.simd.f32x8.fma(x5, yl, s5l)
-            s5h = std.simd.f32x8.fma(x5, yh, s5h)
+            let scale = std.simd.f32x4.splat(x[p * gap])
+            let y = a[p * step..p * step + 4 * fours]
+            for i in 0..fours { s[i] = std.simd.f32x4.fma(std.simd.f32x4.load_slice(y, 4 * i), scale, s[i]) }
         }
-        let scale = std.simd.f32x8.splat(alpha)
-        let r0 = 0
-        std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s0l, std.simd.f32x8.load_slice(c, r0)), mut c, r0)
-        std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s0h, std.simd.f32x8.load_slice(c, r0 + 8)), mut c, r0 + 8)
-        let r1 = ldc
-        std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s1l, std.simd.f32x8.load_slice(c, r1)), mut c, r1)
-        std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s1h, std.simd.f32x8.load_slice(c, r1 + 8)), mut c, r1 + 8)
-        let r2 = 2 * ldc
-        std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s2l, std.simd.f32x8.load_slice(c, r2)), mut c, r2)
-        std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s2h, std.simd.f32x8.load_slice(c, r2 + 8)), mut c, r2 + 8)
-        let r3 = 3 * ldc
-        std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s3l, std.simd.f32x8.load_slice(c, r3)), mut c, r3)
-        std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s3h, std.simd.f32x8.load_slice(c, r3 + 8)), mut c, r3 + 8)
-        let r4 = 4 * ldc
-        std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s4l, std.simd.f32x8.load_slice(c, r4)), mut c, r4)
-        std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s4h, std.simd.f32x8.load_slice(c, r4 + 8)), mut c, r4 + 8)
-        let r5 = 5 * ldc
-        std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s5l, std.simd.f32x8.load_slice(c, r5)), mut c, r5)
-        std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s5h, std.simd.f32x8.load_slice(c, r5 + 8)), mut c, r5 + 8)
+        for i in 0..fours { std.simd.f32x4.store_slice(s[i], mut sums, 4 * i) }
+    }
+    @inline(always)
+    fn fused(x: f32, y: f32, z: f32) -> f32 { x.fma(y, z) }
+}
+
+// `packed` is a constant at each call, so only one way to read a is compiled: six neighbours, `step` apart from the next six, or six rows `step` apart.
+@inline(always) @overflow(wrap)
+priv fn tile_f32(packed: bool, depth: u64, alpha: f32, a: [f32], step: u64, b: [f32], mut c: [f32], ldc: u64) {
+    let zero = std.simd.f32x8.splat(0.0f32)
+    let s0l = zero
+    let s0h = zero
+    let s1l = zero
+    let s1h = zero
+    let s2l = zero
+    let s2h = zero
+    let s3l = zero
+    let s3h = zero
+    let s4l = zero
+    let s4h = zero
+    let s5l = zero
+    let s5h = zero
+    let size = if packed { 0 } else { depth }
+    let row = if packed { 0 } else { step }
+    let r0 = a[0..size]
+    let r1 = a[row..row + size]
+    let r2 = a[2 * row..2 * row + size]
+    let r3 = a[3 * row..3 * row + size]
+    let r4 = a[4 * row..4 * row + size]
+    let r5 = a[5 * row..5 * row + size]
+    for p in 0..depth {
+        // One slice per step leaves one bounds check for each side.
+        let y = b[p * 16..p * 16 + 16]
+        let x: [f32; 6] = if packed {
+            let six = a[p * step..p * step + 6]
+            [six[0], six[1], six[2], six[3], six[4], six[5]]
+        } else {
+            [r0[p], r1[p], r2[p], r3[p], r4[p], r5[p]]
+        }
+        let yl = std.simd.f32x8.load_slice(y, 0)
+        let yh = std.simd.f32x8.load_slice(y, 8)
+        let x0 = std.simd.f32x8.splat(x[0])
+        s0l = std.simd.f32x8.fma(x0, yl, s0l)
+        s0h = std.simd.f32x8.fma(x0, yh, s0h)
+        let x1 = std.simd.f32x8.splat(x[1])
+        s1l = std.simd.f32x8.fma(x1, yl, s1l)
+        s1h = std.simd.f32x8.fma(x1, yh, s1h)
+        let x2 = std.simd.f32x8.splat(x[2])
+        s2l = std.simd.f32x8.fma(x2, yl, s2l)
+        s2h = std.simd.f32x8.fma(x2, yh, s2h)
+        let x3 = std.simd.f32x8.splat(x[3])
+        s3l = std.simd.f32x8.fma(x3, yl, s3l)
+        s3h = std.simd.f32x8.fma(x3, yh, s3h)
+        let x4 = std.simd.f32x8.splat(x[4])
+        s4l = std.simd.f32x8.fma(x4, yl, s4l)
+        s4h = std.simd.f32x8.fma(x4, yh, s4h)
+        let x5 = std.simd.f32x8.splat(x[5])
+        s5l = std.simd.f32x8.fma(x5, yl, s5l)
+        s5h = std.simd.f32x8.fma(x5, yh, s5h)
+    }
+    let scale = std.simd.f32x8.splat(alpha)
+    let to0 = 0
+    std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s0l, std.simd.f32x8.load_slice(c, to0)), mut c, to0)
+    std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s0h, std.simd.f32x8.load_slice(c, to0 + 8)), mut c, to0 + 8)
+    let to1 = ldc
+    std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s1l, std.simd.f32x8.load_slice(c, to1)), mut c, to1)
+    std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s1h, std.simd.f32x8.load_slice(c, to1 + 8)), mut c, to1 + 8)
+    let to2 = 2 * ldc
+    std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s2l, std.simd.f32x8.load_slice(c, to2)), mut c, to2)
+    std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s2h, std.simd.f32x8.load_slice(c, to2 + 8)), mut c, to2 + 8)
+    let to3 = 3 * ldc
+    std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s3l, std.simd.f32x8.load_slice(c, to3)), mut c, to3)
+    std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s3h, std.simd.f32x8.load_slice(c, to3 + 8)), mut c, to3 + 8)
+    let to4 = 4 * ldc
+    std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s4l, std.simd.f32x8.load_slice(c, to4)), mut c, to4)
+    std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s4h, std.simd.f32x8.load_slice(c, to4 + 8)), mut c, to4 + 8)
+    let to5 = 5 * ldc
+    std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s5l, std.simd.f32x8.load_slice(c, to5)), mut c, to5)
+    std.simd.f32x8.store_slice(std.simd.f32x8.fma(scale, s5h, std.simd.f32x8.load_slice(c, to5 + 8)), mut c, to5 + 8)
+}
+
+// Zeros for a result that is about to be added to. blas writes one value at a time, which takes longer than a small product.
+@inline(never)
+priv fn clear<T: Kernel + Copy + std.Storable>(rows: u64, cols: u64, mut c: [T], ldc: u64) {
+    if ldc == cols {
+        std.slice.fill(mut c[0..rows * cols], Kernel.zero<T>())
+    } else {
+        for i in 0..rows { std.slice.fill(mut c[i * ldc..i * ldc + cols], Kernel.zero<T>()) }
     }
 }
 
@@ -257,10 +340,23 @@ priv impl Kernel for f32 {
 // rows. The tile that reads them discards those results.
 @overflow(wrap)
 priv fn pack_left<T: Kernel + Copy + std.Storable>(a: Operand<T>, top: u64, rows: u64, from: u64, depth: u64, mut out: [T]) {
-    for i in 0..rows {
-        let at = i / ROWS * ROWS * depth + i % ROWS
+    let i: u64 = 0
+    while i < rows {
+        let size = std.num.min(ROWS, rows - i)
+        let to = i * depth
         let first = (top + i) * a.row + from * a.col
-        for p in 0..depth { out[at + p * ROWS] = a.data[first + p * a.col] }
+        if a.row == 1 {
+            for p in 0..depth {
+                let x = a.data[first + p * a.col..first + p * a.col + size]
+                for r in 0..size { out[to + p * ROWS + r] = x[r] }
+            }
+        } else {
+            for r in 0..size {
+                let x = a.data[first + r * a.row..first + r * a.row + depth]
+                for p in 0..depth { out[to + p * ROWS + r] = x[p] }
+            }
+        }
+        i += ROWS
     }
 }
 
@@ -272,14 +368,16 @@ priv fn pack_right<T: Kernel + Copy + std.Storable>(b: Operand<T>, left: u64, co
     while j < cols {
         let size = std.num.min(width, cols - j)
         let panel = j * depth
-        for p in 0..depth {
-            let first = (from + p) * b.row + (left + j) * b.col
-            let to = panel + p * width
-            if b.col == 1 {
+        if b.col == 1 {
+            for p in 0..depth {
+                let first = (from + p) * b.row + left + j
                 let x = b.data[first..first + size]
-                for q in 0..size { out[to + q] = x[q] }
-            } else {
-                for q in 0..size { out[to + q] = b.data[first + q * b.col] }
+                for q in 0..size { out[panel + p * width + q] = x[q] }
+            }
+        } else {
+            for q in 0..size {
+                let x = b.data[from * b.row + (left + j + q) * b.col..]
+                for p in 0..depth { out[panel + p * width + q] = x[p * b.row] }
             }
         }
         j += width
@@ -306,11 +404,86 @@ priv fn accumulate_product<T: Kernel + Copy + std.Storable>(
     accumulate_large(a, b, m, n, k, alpha, mut c, ldc)
 }
 
+// A matrix times a vector, without packing. Each sum adds its products one after the other, like a tile. `split` is the most products
+// that one sum adds before it goes to c, so that the results have the bits of the general path.
+@overflow(wrap)
+priv fn accumulate_column<T: Kernel + Copy + std.Storable>(
+    a: Operand<T>, x: Operand<T>, m: u64, k: u64, alpha: T, mut c: [T], ldc: u64, split: u64, aside: bool,
+) {
+    let zero = Kernel.zero<T>()
+    let p0: u64 = 0
+    while p0 < k {
+        let depth = std.num.min(split, k - p0)
+        let y = x.data[p0 * x.row..]
+        let i: u64 = 0
+        while i < m {
+            let left = m - i
+            let sums: [T; 16] = [zero; 16]
+            let from = a.data[i * a.row + p0 * a.col..]
+            let size: u64 = 1
+            if left >= 4 && a.row == 1 {
+                size = std.num.min(16, left / 4 * 4)
+                neighbour_sums(size / 4, from, a.col, y, x.row, depth, mut sums)
+            } else if left >= 8 && a.col == 1 {
+                size = 8
+                row_sums(from, a.row, y, x.row, depth, mut sums)
+            } else {
+                for p in 0..depth { sums[0] = Kernel.fused<T>(from[p * a.col], y[p * x.row], sums[0]) }
+            }
+            for r in 0..size {
+                let to = (i + r) * ldc
+                c[to] = if aside { Kernel.plus<T>(c[to], Kernel.fused<T>(alpha, sums[r], zero)) } else { Kernel.fused<T>(alpha, sums[r], c[to]) }
+            }
+            i += size
+        }
+        p0 += depth
+    }
+}
+
+// Each call gives a constant number of vectors, so they stay in registers.
+@inline(never)
+priv fn neighbour_sums<T: Kernel + Copy + std.Storable>(fours: u64, a: [T], step: u64, x: [T], gap: u64, depth: u64, mut sums: [T; 16]) {
+    match fours {
+        1 => Kernel.column_sums<T>(1, a, step, x, gap, depth, mut sums),
+        2 => Kernel.column_sums<T>(2, a, step, x, gap, depth, mut sums),
+        3 => Kernel.column_sums<T>(3, a, step, x, gap, depth, mut sums),
+        _ => Kernel.column_sums<T>(4, a, step, x, gap, depth, mut sums),
+    }
+}
+
+// The sums of eight rows together. One row alone would wait for each of its additions.
+@inline(never) @overflow(wrap)
+priv fn row_sums<T: Kernel + Copy + std.Storable>(a: [T], row: u64, x: [T], gap: u64, depth: u64, mut sums: [T; 16]) {
+    let zero = Kernel.zero<T>()
+    let (r0, r1, r2, r3) = (a[0..depth], a[row..row + depth], a[2 * row..2 * row + depth], a[3 * row..3 * row + depth])
+    let (r4, r5, r6, r7) = (a[4 * row..4 * row + depth], a[5 * row..5 * row + depth], a[6 * row..6 * row + depth], a[7 * row..7 * row + depth])
+    let (s0, s1, s2, s3) = (zero, zero, zero, zero)
+    let (s4, s5, s6, s7) = (zero, zero, zero, zero)
+    for p in 0..depth {
+        let y = x[p * gap]
+        s0 = Kernel.fused<T>(r0[p], y, s0)
+        s1 = Kernel.fused<T>(r1[p], y, s1)
+        s2 = Kernel.fused<T>(r2[p], y, s2)
+        s3 = Kernel.fused<T>(r3[p], y, s3)
+        s4 = Kernel.fused<T>(r4[p], y, s4)
+        s5 = Kernel.fused<T>(r5[p], y, s5)
+        s6 = Kernel.fused<T>(r6[p], y, s6)
+        s7 = Kernel.fused<T>(r7[p], y, s7)
+    }
+    let all: [T; 8] = [s0, s1, s2, s3, s4, s5, s6, s7]
+    for r in 0..8u64 { sums[r] = all[r] }
+}
+
 @inline(never) @overflow(wrap)
 priv fn accumulate_large<T: Kernel + Copy + std.Storable>(
     a: Operand<T>, b: Operand<T>, m: u64, n: u64, k: u64, alpha: T, mut c: [T], ldc: u64,
 ) {
-    if b.col == 1 && m.to_f64() * n.to_f64() * k.to_f64() < PACK_FROM.to_f64() {
+    let small = b.col == 1 && m.to_f64() * n.to_f64() * k.to_f64() < PACK_FROM.to_f64()
+    if n == 1 {
+        accumulate_column(a, b, m, k, alpha, mut c, ldc, if small { k } else { DEPTH }, !small)
+        return
+    }
+    if small {
         for i in 0..m {
             let at = i * ldc
             Kernel.row_product<T>(alpha, a.data[i * a.row..], a.col, k, b.data, b.row, mut c[at..at + n])
@@ -322,7 +495,9 @@ priv fn accumulate_large<T: Kernel + Copy + std.Storable>(
     let most = std.num.min(k, DEPTH)
     let across = (std.num.min(n, WIDTH) + width - 1) / width * width
     let down = (std.num.min(m, HEIGHT) + ROWS - 1) / ROWS * ROWS
-    let left = Vec.filled(down * most, zero)
+    // Packing a pays when many tiles read it again. Otherwise only the last rows are packed, if they do not fill a tile.
+    let direct = n <= FEW_COLUMNS && (a.row == 1 || a.col == 1)
+    let left = Vec.filled((if direct { ROWS } else { down }) * most, zero)
     let right = Vec.filled(across * most, zero)
     let edge = Vec.filled(ROWS * width, zero)
     let j0: u64 = 0
@@ -335,20 +510,27 @@ priv fn accumulate_large<T: Kernel + Copy + std.Storable>(
             let i0: u64 = 0
             while i0 < m {
                 let rows = std.num.min(HEIGHT, m - i0)
-                pack_left(a, i0, rows, p0, depth, mut left)
-                let j: u64 = 0
-                while j < cols {
-                    let y = right[j * depth..(j + width) * depth]
-                    let i: u64 = 0
-                    while i < rows {
-                        let x = left[i * depth..(i + ROWS) * depth]
+                let whole = if direct { rows / ROWS * ROWS } else { 0 }
+                pack_left(a, i0 + whole, rows - whole, p0, depth, mut left)
+                // Tiles go down a panel of b, so that it stays in the first cache. If all of b fits the next cache, they go along the rows of c instead.
+                let across_first = cols * depth <= NEAR
+                let (outer, lines) = if across_first { (rows, cols) } else { (cols, rows) }
+                let (big, little) = if across_first { (ROWS, width) } else { (width, ROWS) }
+                for u in 0..(outer + big - 1) / big {
+                    for v in 0..(lines + little - 1) / little {
+                        let (i, j) = if across_first { (u * ROWS, v * width) } else { (v * ROWS, u * width) }
+                        let y = right[j * depth..(j + width) * depth]
                         let at = (i0 + i) * ldc + j0 + j
-                        if rows - i >= ROWS && cols - j >= width {
-                            Kernel.tile<T>(depth, alpha, x, y, mut c[at..at + (ROWS - 1) * ldc + width], ldc)
+                        let fits = rows - i >= ROWS && cols - j >= width
+                        let x = if i < whole { a.data[(i0 + i) * a.row + p0 * a.col..] } else { left[(i - whole) * depth..(i - whole + ROWS) * depth] }
+                        let (step, rowwise) = if i < whole { (a.row * a.col, a.row != 1) } else { (ROWS, false) }
+                        if fits {
+                            let end = at + (ROWS - 1) * ldc + width
+                            if rowwise { Kernel.tile_rows<T>(depth, alpha, x, step, y, mut c[at..end], ldc) } else { Kernel.tile<T>(depth, alpha, x, step, y, mut c[at..end], ldc) }
                         } else {
                             // Compute a whole tile aside and keep the part inside c.
                             std.slice.fill(mut edge, zero)
-                            Kernel.tile<T>(depth, alpha, x, y, mut edge, width)
+                            if rowwise { Kernel.tile_rows<T>(depth, alpha, x, step, y, mut edge, width) } else { Kernel.tile<T>(depth, alpha, x, step, y, mut edge, width) }
                             for r in 0..std.num.min(ROWS, rows - i) {
                                 for q in 0..std.num.min(width, cols - j) {
                                     let to = at + r * ldc + q
@@ -356,9 +538,7 @@ priv fn accumulate_large<T: Kernel + Copy + std.Storable>(
                                 }
                             }
                         }
-                        i += ROWS
                     }
-                    j += width
                 }
                 i0 += HEIGHT
             }
@@ -393,7 +573,7 @@ pub layer Portable: blas.Blas {
         b: [f32], ldb: u64, beta: f32, mut c: [f32], ldc: u64) fails { blas.Error } {
         blas.validate_gemm(trans_a, trans_b, m, n, k, lda, a.len(), ldb, b.len(), ldc, c.len())?
         if m == 0 || n == 0 { return }
-        blas.scale_or_zero_matrix_f32(m, n, beta, mut c, ldc)?
+        if beta == 0.0f32 && m * n >= FILL_FROM { clear(m, n, mut c, ldc) } else { blas.scale_or_zero_matrix_f32(m, n, beta, mut c, ldc)? }
         if k == 0 || alpha == 0.0f32 { return }
         accumulate_product(operand(trans_a, a, lda), operand(trans_b, b, ldb), m, n, k, alpha, mut c, ldc)
     }
@@ -417,7 +597,7 @@ pub layer Portable: blas.Blas {
         b: [f64], ldb: u64, beta: f64, mut c: [f64], ldc: u64) fails { blas.Error } {
         blas.validate_gemm(trans_a, trans_b, m, n, k, lda, a.len(), ldb, b.len(), ldc, c.len())?
         if m == 0 || n == 0 { return }
-        blas.scale_or_zero_matrix_f64(m, n, beta, mut c, ldc)?
+        if beta == 0.0f64 && m * n >= FILL_FROM { clear(m, n, mut c, ldc) } else { blas.scale_or_zero_matrix_f64(m, n, beta, mut c, ldc)? }
         if k == 0 || alpha == 0.0f64 { return }
         accumulate_product(operand(trans_a, a, lda), operand(trans_b, b, ldb), m, n, k, alpha, mut c, ldc)
     }

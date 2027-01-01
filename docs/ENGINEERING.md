@@ -3259,6 +3259,103 @@ Blood 0.0.30 and NumPy 2.6.0, under the shared timing lock. The base was `9139fb
   We alternated the order, discarded two warmup pairs and kept ten pairs. Median time ratios for
   direct calls over explicit views were 1.004 at 8 × 8, 1.002 at 128 × 128 and 0.995 at 1024 × 1024.
 
+## 2027-01-01 · Whole programs as fast as NumPy (#184)
+
+In our own trial, a coding agent ported twelve NumPy programs to Hematite with only the documentation. They are now [a benchmark](../benchmarks/programs/README.md), with generated inputs and a check of the results.
+Median µs of one call, Apple M4, one thread, Blood 0.0.30, NumPy 2.6.0 with Accelerate. Before is `9139fbd`. Each ratio is against NumPy in the same run.
+
+| Program | Before | Ratio | Now | NumPy | Ratio |
+|---|---:|---:|---:|---:|---:|
+| spectrogram | 262.9 | 2.26 | 233.5 | 114.6 | 2.04 |
+| resample | 188.1 | 1.22 | 66.9 | 145.5 | 0.46 |
+| components | 87.6 | 1.63 | 83.6 | 58.3 | 1.43 |
+| logistic | 1,545.0 | 1.80 | 335.0 | 869.9 | 0.39 |
+| eliminate | 114.0 | 0.31 | 80.9 | 364.6 | 0.22 |
+| ratings | 844.9 | 1.59 | 563.0 | 554.0 | 1.02 |
+| options | 3,562.3 | 1.30 | 3,086.8 | 2,782.4 | 1.11 |
+| edges | 373.7 | 1.33 | 271.0 | 280.0 | 0.97 |
+| nearest | 141.3 | 1.45 | 93.1 | 98.0 | 0.95 |
+| clusters | 1,180.0 | 0.78 | 876.0 | 1,511.9 | 0.58 |
+| chain | 9.6 | 0.36 | 8.6 | 26.8 | 0.32 |
+| kalman | 2.8 | 0.02 | 2.8 | 123.7 | 0.02 |
+
+The median ratio went from 1.32 to 0.77. The issue says 1.77. It took the best of five calls after one warm-up, and we take the median of many calls.
+
+The ported `eliminate` used `compare` and `where` to skip rows. Ours subtracts in place with `apply`, which the API documents and which gives the same result.
+So part of its lower time comes from the program, and its "Before" has this change already. The cost of `where` belongs to #36.
+
+### Where the time went
+
+Samples of `blood profile`, and single steps timed against NumPy.
+
+- **spectrogram:** copying the windows with `assign` takes 105 µs, and NumPy's copy 3 µs. `hypot` took about 20%. `rfft` takes 44 µs against 28. `log` is equal.
+- **resample:** 77% was the binary search of `interp`, although the grid is in order.
+- **components:** `where` takes 33 µs against 4.5. The product of the table with itself took 13 µs against 2.
+- **logistic:** packing for products with one column. `pack_left` took 39% and the tile 30%.
+- **ratings:** `pack_left` took 28%, the tile 22%, arithmetic 17% and returning memory to the system 12%.
+- **options:** `maximum` takes 1,214 µs against 132, because the processor guesses wrong which value is larger. An array minus a row took 540 µs against 225. `stddev_axis` takes 845 µs against 1,117.
+- **edges:** 56% was `hypot`.
+- **nearest:** at least 37% was the product.
+- `eliminate`, `clusters`, `chain` and `kalman` were faster than NumPy already.
+
+What we suspected, and what we found:
+
+| Suspect | Finding |
+|---|---|
+| Pages touched for the first time | No. Neither library has a page fault after the first call. |
+| Memory for temporary arrays | Small. System time is at most 6%. |
+| Views of small arrays | Small. |
+| Mean and sums of rows | 7.4 µs against 5.9. This is #42. |
+| `rfft` of short rows | 1.6 times NumPy's time. Not changed. |
+| `interp` in order | Yes, the largest cause in `resample`. |
+| Matrix times vector | Yes, the largest cause in `logistic`. |
+
+### Changes
+
+Times of single steps in µs, before, now, and NumPy.
+
+- **A matrix times a vector has its own loop**, without packing, for 8 rows or 16 neighbours at once: 12.4, 2.2, 3.1. Transposed: 12.7, 1.35, 1.9.
+- **Products with up to 32 columns read the left matrix where it is.** Packing it costs more than it saves there. If the right matrix fits the second cache, tiles go along the rows of
+  the result. Packing is faster too, and so is filling the result with zeros. 64 × 8 times 8 × 1024: 71, 37, 8.6.
+- **Arithmetic with a row or a column** chooses its loop once and not in every row: 540, 263, 225 for a column minus a row.
+- **One number on the left**, as in `1 / x`, no longer fills the result first: 0.71, 0.41, 0.47.
+- **Two dense arrays into an existing one have their own loop again.** The first version of this change kept them in the loop with the row and column cases. The Linux machine measured 1.20 times the
+  time of before for 128 × 128, and the M4 1.3 to 1.4. The machine code had two more length checks for every four values. The loop now cuts both inputs to the length of the output first,
+  which leaves fewer checks than before the change: 1.80 µs before and 1.40 now at 128 × 128 on the M4.
+- **`hypot` takes four pairs at once**, with the steps of Blood's function. Unusual values go to that function. 215, 142, 95 for the image.
+- **`interp` tries up to four lines beside the last one** before it searches: 123, about 30, 75.
+
+All results keep their bits. Each sum adds its products in the same order and is split at the same places.
+
+### What did not work
+
+- A search in a window of 16 lines made `interp` only 10 to 15% faster.
+- Four steps and then that window made `interp` in random order take 1.5 times as long, and 1.6 times with steps of 20 lines. Now the distance is checked first.
+- Filling every result with zeros in one go made products of 1 to 3 rows slower. Results under 16 values keep the old loop.
+
+### What is slower
+
+- `interp` takes 3 to 5% longer in random order, 6 to 9% with steps of 20 lines and 3% with steps of 200.
+- In `benchmarks/survey.py`, `abs`, `sqrt` and `clip` in f32 take 1.12 to 1.25 times as long, and `cumsum` of rows in f64 1.2 to 1.37. Their code has not changed. In a smaller program they take the
+  same time before and after, so we think that the place of the code in the program causes it. We have not proved that.
+  A second run by the reviewer, with only seven functions in the program and old and new in turn, gave 0.97 to 1.06 for all of them.
+- `benchmarks/products.blood` shows products of 1 to 3 rows 1 to 5 ns slower. In another program they are within 0.6 ns, and `matmul` takes the same time. Products of 4 to 512 rows take 0.65 to 1.04 times the time of before.
+- Factorizations, stacks, FFT and the other functions have a median ratio of 1.00.
+
+### What prevents the rest
+
+- **The spectrogram is the only program above 1.5, because of `assign` (#37).** With a plain loop for that copy it took 131 µs, 1.13 times NumPy's time.
+- `components` waits for `where` (#36), and `options` for `maximum` (#38). Contributors were offered these three tasks, so we left that code alone.
+- **NumPy stays faster at products of small matrices**, by up to 4.3 times here, because Accelerate uses the matrix hardware of the processor. It is also faster at `hypot` and `rfft`, by about 1.5 times.
+
+### Tests
+
+- Generated tests compare every way through a product, `hypot` and broadcast arithmetic with one value at a time, bit for bit: gaps, offsets, reversed and repeated axes, empty arrays, tails, NaN and infinity.
+- The old and the new library gave the same bits for 6,000 random rounds of products, arithmetic, `hypot` and `interp` in f32 and f64. The payloads of NaN were not compared.
+- We planted 14 faults. One changes no result. Three passed at first: two limits of `hypot`, and a vector with more than 256 products. Two new checks catch them, and the other ten were caught at once.
+
+Not checked: Linux, Intel and AMD processors, several threads, and the programs in f32.
+
 ## Short real Fourier transforms (#191)
 
 On 128 rows of 64 to 1024 values, `blood profile --release --sample --lines` put 40% of samples in

@@ -146,3 +146,28 @@ test "interp keeps values whose slope is too small for f64" {
         assert x.interp(at, View.from_slice<f64>([2], [0.0, top])?)?.as_slice()[0] == want
     }
 }
+
+test "interp follows values in order, whatever their distance" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(60)
+    let places: Vec<f64> = []
+    let values: Vec<f64> = []
+    let at = 0.0
+    for _ in 0..n {
+        places.push(at)
+        values.push(t.pick(1000).to_f64() / 7.0)
+        at += (1 + t.pick(5)).to_f64() / 4.0
+    }
+    // From many values on one line to steps over more lines than are tried one by one.
+    for step in [0.1f64, 0.75, 1.5, 3.0, 6.0, 20.0] {
+        for back in [false, true] {
+            let xs: Vec<f64> = []
+            let x = -1.0
+            while x < at + 1.0 {
+                xs.push(if back { at - x } else { x })
+                x += step * (1 + t.pick(3)).to_f64() / 2.0
+            }
+            let got = View.from_slice<f64>([xs.len()], xs)?.interp(View.from_slice<f64>([n], places)?, View.from_slice<f64>([n], values)?)?
+            for i in 0..xs.len() { assert got.data[i].to_bits() == plain_line(places, values, xs[i]).to_bits() }
+        }
+    }
+}

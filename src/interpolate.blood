@@ -41,6 +41,9 @@ priv fn careful_line(x: f64, a: f64, b: f64, left: f64, right: f64) -> f64 {
     if y.is_nan() && left == right { left } else { y }
 }
 
+// A line at most so many places from the last one is found without a search.
+const STEPS: u64 = 4
+
 // `near` is the line that the last value used. It only saves time.
 @inline(always)
 priv fn read_line(k: Lines, x: f64, mut near: u64) -> f64 {
@@ -49,12 +52,18 @@ priv fn read_line(k: Lines, x: f64, mut near: u64) -> f64 {
     if x.is_nan() { return x }
     if x <= at[0] { return k.values[0] }
     if x >= at[last] { return k.values[last] }
+    // Steps to a line close by. The processor guesses them well when the values come in order.
     let i = near
     if x < at[i] {
-        i = if i > 0 && x >= at[i - 1] { i - 1 } else { count_up_to(at, x) - 1 }
+        if i >= STEPS && x < at[i - STEPS] { i = count_up_to(at, x) - 1 }
+        while x < at[i] { i -= 1 }
     } else if x >= at[i + 1] {
         // x lies before the last position, so there is a line after this one.
-        i = if x < at[i + 2] { i + 1 } else { count_up_to(at, x) - 1 }
+        i += 1
+        if x >= at[i + 1] {
+            if i + STEPS < last && x >= at[i + STEPS] { i = count_up_to(at, x) - 1 }
+            while x >= at[i + 1] { i += 1 }
+        }
     }
     near = i
     if x == at[i] { return k.values[i] }

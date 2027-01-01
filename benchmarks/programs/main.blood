@@ -1,0 +1,43 @@
+// Runs one program of programs.blood for compare.py, which writes its inputs to build/programs.
+namespace benchmarks.programs
+
+fn run(name: str, x: Vec<hematite.Tensor<f64>>) -> hematite.Tensor<f64> needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    match name {
+        "spectrogram" => spectrogram(x[0].view())?,
+        "resample" => resample(x[0].view(), x[1].view(), x[2].view())?,
+        "components" => components(x[0].view())?,
+        "logistic" => logistic(x[0].view(), x[1].view())?,
+        "eliminate" => eliminate(x[0].view())?,
+        "ratings" => ratings(x[0].view(), x[1].view(), x[2].view(), x[3].view())?,
+        "options" => options(x[0].view(), x[1].view())?,
+        "edges" => edges(x[0].view())?,
+        "nearest" => nearest(x[0].view(), x[1].view(), x[2].view())?,
+        "clusters" => clusters(x[0].view(), x[1].view())?,
+        "chain" => chain(x[0].view(), x[1].view())?,
+        _ => kalman(x[0].view())?,
+    }
+}
+
+// The arguments are the program, its number of inputs and the time to spend in nanoseconds. Prints the time of each call.
+pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed, std.Overflow } {
+    provide { std.sys.Host, hematite.Portable } {
+        let args = std.os.args()
+        let name = args[0]
+        let inputs: Vec<hematite.Tensor<f64>> = []
+        for i in 0..std.num.parse_u64(args[1])? {
+            inputs.push(hematite.Tensor.from_npy<f64>(std.sys.Fs.read("build/programs/$name$i.npy")?)?)
+        }
+        // The first call only warms the caches.
+        let result = run(name, inputs)?
+        std.sys.Fs.write("build/programs/$name.npy", result.view().to_npy()?)?
+        let times: Vec<u64> = []
+        let begin = std.perf.now_ns()
+        let span = std.num.parse_u64(args[2])?
+        while times.len() < 15 || std.perf.now_ns() - begin < span {
+            let start = std.perf.now_ns()
+            let _ = run(name, inputs)?.as_slice()[0].black_box()
+            times.push(std.perf.now_ns() - start)
+        }
+        for t in times { std.sys.Stdio.write_out("$t\n")? }
+    }
+}
