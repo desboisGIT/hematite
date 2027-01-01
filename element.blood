@@ -45,7 +45,7 @@ pub fn View.convert<T: Element + Copy + std.Storable, U: Element + Copy + std.St
     Tensor { data, dims: v.layout.dims.clone() }
 }
 
-pub impl Element for f64 {
+impl Element for f64 {
     fn narrow(x: f64) -> f64 { x }
     fn wide(x: f64) -> f64 { x }
     @inline(always)
@@ -138,7 +138,7 @@ priv fn update_f64(mut dst: [f64], op: Binary, y: Row<f64>) {
     }
 }
 
-pub impl Element for f32 {
+impl Element for f32 {
     fn narrow(x: f64) -> f32 { x.to_f32() }
     fn wide(x: f32) -> f64 { x.to_f64() }
     @inline(always)
