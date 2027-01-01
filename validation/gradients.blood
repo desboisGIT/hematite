@@ -82,10 +82,11 @@ fn probe_math<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, left:
     let a = hematite.Tensor.uniform<T>(left, mut rng)?.view().add(hematite.Tensor.scalar<T>(half).view())?
     let b = hematite.Tensor.normal<T>(left, mut rng)?
     let w = hematite.Tensor.normal<T>(left, mut rng)?
-    for v in [a.view(), b.view(), w.view()] { put(mut out, v)? }
-    for op in 0..10 {
+    let inside = hematite.Tensor.uniform<T>(left, mut rng)?.view().scale(1.5)?.view().shift(-0.75)?
+    for v in [a.view(), b.view(), w.view(), inside.view()] { put(mut out, v)? }
+    for op in 0..16 {
         let g = hematite.Graph.new<T>()
-        let x = if op < 8 { g.input(a.view()) } else { g.input(b.view()) }
+        let x = if op < 8 { g.input(a.view()) } else if op < 10 { g.input(b.view()) } else { g.input(inside.view()) }
         let y = match op {
             0 => g.exp(x)?,
             1 => g.expm1(x)?,
@@ -96,7 +97,13 @@ fn probe_math<T: hematite.Element + Copy + std.Storable>(mut out: Vec<u8>, left:
             6 => g.cos(x)?,
             7 => g.tan(x)?,
             8 => g.abs(x)?,
-            _ => g.clip(x, low, half)?,
+            9 => g.clip(x, low, half)?,
+            10 => g.tanh(x)?,
+            11 => g.sinh(x)?,
+            12 => g.cosh(x)?,
+            13 => g.asin(x)?,
+            14 => g.acos(x)?,
+            _ => g.atan(x)?,
         }
         let loss = g.sum(g.mul(y, g.input(w.view()))?)?
         put(mut out, g.value(g.gradient(loss, [x])?[0])?)?

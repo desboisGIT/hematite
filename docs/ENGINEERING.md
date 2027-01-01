@@ -3077,3 +3077,13 @@ Linux 6.12 x86_64 (QEMU Virtual CPU, 1 thread), Blood 0.0.28 release, 1024 × 10
 On the same run, `f64 to_tensor` took 1,075 µs, `f64 mul(x,x)` 1,321 µs, `f32 to_tensor` 189 µs and `f32 mul(x,x)` 371 µs.
 
 Not checked: OpenBLAS-dependent targets (`validation.compare`, `examples.threads`, `benchmarks.main`), macOS/Apple Silicon, and ARM64.
+
+## 2026-12-31 · Graph rules for hyperbolic and inverse trigonometric math
+
+- Added graph methods for the six elementwise math functions. Their backward
+  rules use ordinary graph operations, so higher derivatives use the same rules.
+  Inverse sine and cosine use `sqrt((1 - x) (1 + x))` in the denominator, which keeps its digits close to an endpoint; this gives the
+  documented infinite slope at the endpoints and NaN outside the domain.
+- Added finite difference checks for first and second derivatives, and
+  independent NumPy gradient comparisons in both element types. The checks use
+  moderate inputs inside the inverse trigonometric domain.

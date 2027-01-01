@@ -835,8 +835,14 @@ let slope = g.value(slopes[0])?
 `scale(x, by)` and `shift(x, by)` multiply or add one plain number, as the array methods do; the number has no
 gradient of its own, and for f32 it is first rounded to the nearest f32.
 
-`exp`, `expm1`, `log`, `log1p`, `sqrt`, `sin`, `cos`, `tan` and `abs` each take one node and return a node of the same shape.
-Angles are in radians. `clip(x, low, high)` takes fixed scalar bounds and rejects reversed or NaN bounds.
+`exp`, `expm1`, `log`, `log1p`, `sqrt`, `sin`, `cos`, `tan`, `tanh`, `sinh`,
+`cosh`, `asin`, `acos`, `atan` and `abs` each take one node and return a node
+of the same shape. Angles are in radians. `asin` and `acos` return NaN outside
+[-1, 1]; their slopes are infinite at either endpoint. `clip(x, low, high)`
+takes fixed scalar bounds and rejects reversed or NaN bounds.
+The six added smooth math methods differentiate through the graph, including
+higher derivatives. For example, the slope of `tanh` is `1 - y * y`, where `y`
+is its output.
 `where(mask, yes, no)` copies a fixed `Mask` and broadcasts it with the two nodes. Only the selected branch receives
 each slope. A singular derivative in an unselected branch contributes zero, even through nested operations.
 The graph sums over broadcast axes to recover each input shape. For a masked matrix product it contracts each
