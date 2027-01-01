@@ -221,7 +221,7 @@ priv fn new_f64(xs: [f64], op: Binary, ys: [f64]) -> Vec<f64> {
     let i: u64 = 0
     if ys.len() == 1 {
         let b = ys[0]
-        while n - i >= 16 {
+        while xs.len() - i >= 16 {
             let a = xs[i..i + 16]
             for j in 0..16u64 { z[j] = element_f64(a[j], op, b) }
             out.items.copy_from_slice(i, z, 0, 16)
@@ -229,14 +229,14 @@ priv fn new_f64(xs: [f64], op: Binary, ys: [f64]) -> Vec<f64> {
         }
     } else if xs.len() == 1 {
         let a = xs[0]
-        while n - i >= 16 {
+        while ys.len() - i >= 16 {
             let b = ys[i..i + 16]
             for j in 0..16u64 { z[j] = element_f64(a, op, b[j]) }
             out.items.copy_from_slice(i, z, 0, 16)
             i += 16
         }
     } else {
-        while n - i >= 16 {
+        while xs.len() - i >= 16 {
             let a = xs[i..i + 16]
             let b = ys[i..i + 16]
             for j in 0..16u64 { z[j] = element_f64(a[j], op, b[j]) }
@@ -420,7 +420,7 @@ priv fn new_f32(xs: [f32], op: Binary, ys: [f32]) -> Vec<f32> {
     let i: u64 = 0
     if ys.len() == 1 {
         let b = ys[0]
-        while n - i >= 16 {
+        while xs.len() - i >= 16 {
             let a = xs[i..i + 16]
             for j in 0..16u64 { z[j] = element_f32(a[j], op, b) }
             out.items.copy_from_slice(i, z, 0, 16)
@@ -428,14 +428,14 @@ priv fn new_f32(xs: [f32], op: Binary, ys: [f32]) -> Vec<f32> {
         }
     } else if xs.len() == 1 {
         let a = xs[0]
-        while n - i >= 16 {
+        while ys.len() - i >= 16 {
             let b = ys[i..i + 16]
             for j in 0..16u64 { z[j] = element_f32(a, op, b[j]) }
             out.items.copy_from_slice(i, z, 0, 16)
             i += 16
         }
     } else {
-        while n - i >= 16 {
+        while xs.len() - i >= 16 {
             let a = xs[i..i + 16]
             let b = ys[i..i + 16]
             for j in 0..16u64 { z[j] = element_f32(a[j], op, b[j]) }
