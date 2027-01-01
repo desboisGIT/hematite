@@ -38,6 +38,107 @@ priv fn evaluate(x: f64, op: MathOp) -> f64 {
     }
 }
 
+@derive(Copy)
+priv enum BlockOp {
+    Abs, Sqrt,
+    Clip { low: f64, high: f64 },
+}
+
+// Fixed blocks let copy_from_slice extend the vector without a zero fill.
+priv trait MathBlock {
+    fn apply(xs: [Self], at: u64, op: BlockOp, mut z: [Self])
+}
+
+priv impl MathBlock for f64 {
+    @inline(always)
+    fn apply(xs: [f64], at: u64, op: BlockOp, mut z: [f64]) {
+        for j in 0..4u64 {
+            let x = std.simd.f64x4.load_slice(xs, at + j * 4)
+            let y = match op {
+                .Abs => std.simd.f64x4.abs(x),
+                .Sqrt => std.simd.f64x4.sqrt(x),
+                .Clip { low, high } => {
+                    let a = wide_constant(low)
+                    let b = wide_constant(high)
+                    std.simd.f64x4.select(x < a, a, std.simd.f64x4.select(x > b, b, x))
+                },
+            }
+            std.simd.f64x4.store_slice(y, mut z, j * 4)
+        }
+    }
+}
+
+priv impl MathBlock for f32 {
+    @inline(always)
+    fn apply(xs: [f32], at: u64, op: BlockOp, mut z: [f32]) {
+        for j in 0..2u64 {
+            let x = std.simd.f32x8.load_slice(xs, at + j * 8)
+            // Widening quieted signaling NaNs. Select the sum only for NaNs so both zeros survive.
+            let quiet = std.simd.f32x8.select(x == x, x, x + x)
+            let y = match op {
+                .Abs => std.simd.f32x8.abs(quiet),
+                .Sqrt => std.simd.f32x8.sqrt(x),
+                .Clip { low, high } => {
+                    let a = eight(low.to_f32())
+                    let b = eight(high.to_f32())
+                    std.simd.f32x8.select(x < a, a, std.simd.f32x8.select(x > b, b, quiet))
+                },
+            }
+            std.simd.f32x8.store_slice(y, mut z, j * 8)
+        }
+    }
+}
+
+@inline(always)
+priv fn math_row<T: Element + MathBlock + Copy + std.Storable>(mut out: Vec<T>, r: Row<T>, n: u64, op: BlockOp) {
+    let i: u64 = 0
+    let start = out.len()
+    if r.step == 1 {
+        let xs = r.data[r.base.to_u64()..r.base.to_u64() + n]
+        // Keep this separate from the variable length tail so stores go straight to out.
+        let dense: [T; 16] = [Element.narrow<T>(0.0); 16]
+        while n - i >= 16 {
+            MathBlock.apply<T>(xs, i, op, mut dense)
+            out.items.copy_from_slice(start + i, dense, 0, 16)
+            i += 16
+        }
+    }
+    // Gather strided rows and pad the final partial block.
+    let z: [T; 16] = [Element.narrow<T>(0.0); 16]
+    let block: [T; 16] = [Element.narrow<T>(0.0); 16]
+    while i < n {
+        let count = std.num.min(n - i, 16)
+        for j in 0..count { block[j] = scalar(r, i + j) }
+        MathBlock.apply<T>(block, 0, op, mut z)
+        out.items.copy_from_slice(out.len(), z, 0, count)
+        i += count
+    }
+}
+
+@inline(always)
+priv fn math_rows<T: Element + MathBlock + Copy + std.Storable, U: Element + Copy + std.Storable>(data: [T], v: View<U>, op: BlockOp) -> Vec<T> {
+    let out = Vec.with_capacity<T>(v.len())
+    if v.is_contiguous() {
+        math_row(mut out, Row { data, base: v.layout.base, step: 1 }, v.len(), op)
+    } else {
+        let width = v.shape()[v.rank() - 1]
+        for i in 0..v.len() / width {
+            let r = logical_row(v, i)
+            math_row(mut out, Row { data, base: r.base, step: r.step }, width, op)
+        }
+    }
+    out
+}
+
+@inline(always)
+priv fn block_math<T: Element + Copy + std.Storable>(v: View<T>, op: BlockOp) -> Tensor<T> {
+    let data = match Element.values<T>(v.data) {
+        .Double(xs) => Element.hold<f64>(math_rows(xs, v, op)),
+        .Single(xs) => Element.hold<f32>(math_rows(xs, v, op)),
+    }
+    Tensor { data: Element.release<T>(move data), dims: v.shape().to_vec() }
+}
+
 priv fn map_square_f64(xs: [f64]) -> Vec<f64> {
     let out = Vec.with_capacity<f64>(xs.len())
     let z: [f64; 16] = [0.0; 16]
@@ -160,6 +261,9 @@ priv fn power_special<T: Element + Copy + std.Storable>(v: View<T>, reciprocal: 
 priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Tensor<T> {
     let single = Element.size<T>() == 4
     match op {
+        .Abs => return block_math(v, .Abs),
+        .Sqrt => return block_math(v, .Sqrt),
+        .Clip { low, high } => return block_math(v, .Clip { low, high }),
         .Exp => return curve_or_single(v, Exp {}),
         .Expm1 => return curve(v, Expm1 { single }),
         .Log => return curve_or_single(v, Log {}),
