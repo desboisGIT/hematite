@@ -216,12 +216,62 @@ test "a determinant in range survives elimination that overflows" {
     }
 }
 
-test "a matrix that cannot be scaled without losing digits is refused" {
-    // Elimination overflows, and the determinant is about h² t, which needs the small value between large ones.
+test "answers whose steps leave the range of f64 in both directions are right" {
+    // Elimination overflows, and a small value between large ones decides one answer.
     let (h, t) = (1.5e308f64, 1.0e-320f64)
     let a = Tensor.from_vec<f64>([3, 3], [h, h, t, -h, h, h, h, 0.0, h])?
-    let b = column(3, [h])?
-    assert (try a.view().solve(b.view())) is .Err(.NotConverged)
+    let x = a.view().solve(column(3, [h])?.view())?
+    assert gap(x.view(), Tensor.from_vec<f64>([3], [1.0 / 3.0, 2.0 / 3.0, -1.0 / 3.0])?.view())? < 1.0e-15
+    // On the way to the second value is a number near 2^-1460.
+    let c = Tensor.from_vec<f64>([3, 3], [
+        -1.1111555208267362e289, 1.0707834932622151, 1.2797827232036436, -1.4895926293763295e289, 0.0, 0.0, 0.0, 0.0, 1.2061681561918298])?
+    let d = Tensor.from_vec<f64>([3], [-1.5514784100066077e289, -1.5353714715638349e289, 1.5444460123658423e289])?
+    let y = c.view().solve(d.view())?
+    assert (y.as_slice()[1] / -1.909705029047256e289 - 1.0).abs() < 1.0e-14
+    // Dividing this matrix would cost digits.
+    let e = Tensor.from_vec<f64>([3, 3], [0.0, -1.2334143110313556e-151, 0.0, 0.0, 1.5940973881731084, -1.1968821148059684e-151, 1.231967439023444e290, 0.0, 0.0])?
+    let f = Tensor.from_vec<f64>([3], [1.2656894490930967e-100, 0.0, -1.1306396804613963e-100])?
+    let z = e.view().solve(f.view())?
+    assert (z.as_slice()[1] * -1.2334143110313556e-151 / 1.2656894490930967e-100 - 1.0).abs() < 1.0e-15
+}
+
+test "a zero pivot that comes from rounding is no singular matrix" {
+    // 3e288 wipes out the value of the second row, also below the sizes that can overflow.
+    for h in [1.0e288f64, 5.0e307] {
+        let a = Tensor.from_vec<f64>([3, 3], [3.0 * h, 0.0, h, 2.0e-150, 0.0, 0.0, 0.0, 2.0, 0.0])?
+        let x = a.view().solve(column(3, [h, 2.0e-150, 6.0])?.view())?
+        assert gap(x.view(), Tensor.from_vec<f64>([3], [1.0, 3.0, -2.0])?.view())? < 1.0e-15
+        assert (a.view().inverse()?.as_slice()[7] / -1.5e150 - 1.0).abs() < 1.0e-15
+    }
+    // Rounding hides nothing here.
+    for h in [1.0f64, 1.0e-200, 1.0e300] {
+        let b = Tensor.from_vec<f64>([2, 2], [h, 2.0 * h, 2.0 * h, 4.0 * h])?
+        assert (try b.view().solve(column(2, [h])?.view())) is .Err(.Singular)
+        assert (try b.view().inverse()) is .Err(.Singular)
+    }
+}
+
+test "determinant keeps its sign when elimination overflows" {
+    let (h, last) = (1.2e308f64, 1.0e-310f64)
+    let rows: Vec<Vec<f64>> = [[h, h, 0.0], [-h, h, 0.0], [0.0, 0.0, last]]
+    let exact = h * (2.0 * (h * last))
+    for (order, sign) in [([0u64, 1, 2], 1.0f64), ([2, 1, 0], -1.0), ([2, 0, 1], 1.0), ([0, 2, 1], -1.0)] {
+        let data: Vec<f64> = []
+        for i in order { data.append_copy(rows[i]) }
+        let d = Tensor.from_vec<f64>([3, 3], data)?.view().determinant()?
+        assert (d / (sign * exact) - 1.0).abs() < 1.0e-14
+    }
+}
+
+test "very different sizes need more than one round" {
+    // The third column of the inverse is (0, 0, x, y). Rounding leaves about 1e-17 for the zeros, which is 1e442 in the third place.
+    let a = Tensor.from_vec<f64>([4, 4], [
+        1.3660683388037573e307, 1.4952855359451554e307, 0.0, 0.0, -1.438901155815624e307, 1.321329136847558, -1.0204270136281129e-151, 1.118744124137687,
+        0.0, -1.3289793331230966, 0.0, -1.4407649441795928e-151, 1.2561769211895342e307, 1.0792337007819397e307, 0.0, 0.0])?
+    let y = a.view().solve(Tensor.from_vec<f64>([4], [0.0, 0.0, 1.0, 0.0])?.view())?
+    let x = y.as_slice()
+    assert x[0].abs() < 1.0e-170 && x[1].abs() < 1.0e-170
+    assert (x[2] / -7.609492393879358e301 - 1.0).abs() < 1.0e-14 && (x[3] / -6.940757436109224e150 - 1.0).abs() < 1.0e-14
 }
 
 test "overflow in a graph gives the right gradient of solve" {

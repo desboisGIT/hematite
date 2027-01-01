@@ -3585,27 +3585,33 @@ A second review found four failures with values near the largest f64. The first 
 
 - **Look at the result and not at the input.** An overflow in elimination always leaves an infinity or NaN in the factors. An overflow after that always leaves one in the answer.
   When the largest value makes an overflow possible, we look at the factors. If one is not finite, all become NaN, and so does every answer from them. One look at the answers then finds both kinds.
-  Only columns with such a value are computed again. If the second answer is not finite either, the answer is out of range, and the finite values of the first one stay. We also tried to
+  Only columns with such a value are computed again. If the second answer is not finite either, the finite values of the first one stay. We also tried to
   replace single values. Two answers of a nearly singular matrix differ, and a mix of them was wrong.
-- **The division by 2^64 stays for values from 1e289 on.** It is now skipped only when a value is below 1e-269, and no longer below 1e-150. We first removed it. Then `solve` and `inverse` lost
-  digits when the answer was close to the smallest numbers. We saw this while an existing test failed with 256 seeds. That failure itself came from finite values that were replaced beside
-  an infinite one.
-- **The second try divides rows and columns by powers of two**, so that each has the same largest value. This value is 2^(1020 - n), because elimination can double it with every column. It is
-  that high so that small values keep their digits. Right sides are solved one by one, in groups of similar size, and the answers are added.
-- **An error instead of a guess.** If a value would lose digits in the second try, or if that overflows too, the call fails with `NotConverged`. A new error would be clearer, but would break programs
-  that list all errors.
+- **The second try uses numbers with their own exponent.** Each is an f64 from 1 to 2 and an integer power of two, so nothing overflows or underflows on the way.
+- **Our first second try was wrong.** It divided rows and columns by powers of two and solved groups of right sides. An exact check by another reviewer found finite wrong answers: values became zero
+  inside the groups, and the division by 2^64 cost digits. Both are gone, and so is the error `NotConverged` for such matrices.
+- **Pivots are compared by their share of the largest value that is left in their row**, measured again in each step. Sizes measured once at the start gave a factor of 2^1017. Equal columns, and
+  pivots from the whole matrix, were not better in about 8,500 columns that we compared with exact answers.
+- **The second try corrects its own answer.** It puts the answer into the equations and solves for what is left. Each round removes about 16 digits of the error. Without this, 33 to 45 of
+  1,500 inverses in the exact check had a wrong large value. Now it is at most 10, nearly all in matrices below 1e289, which keep their old bits. Most columns need two rounds. We stop after 40.
+- **A plain product and not a fused one.** A fused product keeps the rounding error of numbers that should cancel. That gave more wrong answers.
+- **Values from 1e289 on beside values smaller by 1e100 go to the second try at once.** Elimination may stay finite there and still lose the small values.
+- **A zero pivot does not always mean a singular matrix.** In [3e288, 0, 1e288; 2e-150, 0, 0; 0, 2, 0], rounding makes one. Such a matrix gets a second try when its sizes differ by more than
+  a factor of 1e100. Every other matrix is still refused as `Singular`.
 - **From 65 rows on, an overflow is possible from smaller values too.** The check uses the number of rows. A matrix of 100 rows and values of 2^925 gave zeros before.
-- **`least_squares` always divides values from 1e289 on by 2^64.** It has no pivots that could become zero. It tries once more with a smaller right side when the answer is not finite.
+- **`least_squares` divides values from 1e289 on by 2^64.** It has no pivots that could become zero. It tries once more with a smaller right side when the answer is not finite.
 - **Each column of a right side has its own power** when one is too large for the common one. A column near 1e308 took digits from a column near 1e-311.
 
 ### Tests
 
 - `src/range_tests.blood` has the four failures inside matrices of 3 to 40 rows, also with rows and columns exchanged, in stacks, with one and with four right sides, and once through the gradient of `solve`.
+  It also has the two matrices that were wrong in our first version, a zero pivot from rounding, a system that needs several rounds, and the sign of a determinant.
 - `validation/linear.py` makes 1,500 systems of 1 to 6 rows with values of very mixed sizes. It puts each finite answer into the system in exact fractions. An infinity or NaN needs an exact answer
-  that is out of range, or so close that rounding decides. The largest error in 16 seeds is 1.2 units, with a limit of 10. Between 53 and 100 of the 4,500 calls of `solve`, `inverse` and `determinant` are refused with `NotConverged`.
-- This check also found the lost digits between columns, which the review had not seen.
-- 260 inputs below 1e289, from 1 to 100 rows and with stacks, gave the same bytes as before in all functions of the file. `solve` and `inverse` below 16 rows kept the bits of blood-numerics in 1,024 generated cases.
-- We planted thirteen faults. Four passed at first: column powers in `determinant`, the number of rows in the check, the second try of `least_squares`, and right sides of a stack. Each has a test now.
+  that is out of range. The largest error in 32 seeds is 1.6 units, with a limit of 10. Matrices that f64 cannot tell from a singular one are counted instead: 0 to 8 refused calls for each seed,
+  and 3 wrong columns in all 32 seeds.
+- 260 inputs below 1e289, from 1 to 100 rows and with stacks, gave the same bytes as before in all functions of the file. `solve` and `inverse` below 16 rows kept the bits of blood-numerics in 4,096 generated cases.
+  That test now uses 2^950 and not 2^1000 for its large matrices. Without the division by 2^64, the last bit of an inverse can differ there.
+- We planted thirteen faults in the first version and thirteen in this one. One changes no result. A test or the check finds each of the others.
 
 ### Times
 
@@ -3613,19 +3619,21 @@ Medians of five runs on an Apple M4, old and new program in turn, in microsecond
 
 | | Before | After |
 |---|---:|---:|
-| `solve`, 3 rows | 0.177 | 0.178 |
-| `solve`, 32 rows | 3.88 | 3.71 |
-| `solve`, 256 rows | 384 | 374 |
-| `solve`, 1000 systems of 3 rows | 92.9 | 83.7 |
-| `inverse`, 3 rows | 0.130 | 0.141 |
-| `inverse`, 1000 matrices of 3 rows | 89.2 | 82.3 |
-| `determinant`, 3, 32 and 256 rows | 0.076, 2.94, 355 | 0.080, 3.04, 365 |
+| `solve`, 3 rows | 0.176 | 0.176 |
+| `solve`, 32 rows | 3.94 | 3.74 |
+| `solve`, 256 rows | 383 | 375 |
+| `solve`, 1000 systems of 3 rows | 92.2 | 83.2 |
+| `inverse`, 3 rows | 0.136 | 0.139 |
+| `inverse`, 1000 matrices of 3 rows | 88.3 | 79.0 |
+| `determinant`, 3, 32 and 256 rows | 0.077, 2.95, 355 | 0.078, 3.07, 365 |
 
-The first version took 8% longer for stacks of `inverse` and 11% longer for `determinant`. Reading several values at once in both checks removed most of it. `determinant` still takes 3 to 5% longer,
-because it did not look at the sizes before. One `inverse` with 3 rows takes 11 ns longer. An answer that needs the second try takes several times as long.
+`determinant` takes up to 4% longer, because it did not look at the sizes before. A `solve` that needs the second try takes 0.52, 45 and 37,400 µs with 3, 32 and 256 rows.
+So it is 3, 12 and 100 times slower.
 
 ### What stays wrong
 
-- Without an overflow, a badly scaled matrix can still give small parts of an answer with a large error. NumPy does the same.
+- A matrix that f64 cannot tell from a singular one can be refused, or give a wrong number or an infinity. Twice as many digits did not help reliably when we tried them in a model.
+- Without an overflow, a badly scaled matrix below 1e289 can still give a wrong answer. NumPy does the same.
+- An answer can depend on digits of another answer that f64 cannot hold. Then it is wrong in any order of the steps.
+- An exactly singular matrix with sizes that differ by more than a factor of 1e100 can now give large numbers and not `Singular`, when rounding leaves a small pivot in the second try.
 - Very small values can lose digits in elimination. With u = 5e-324, a block [3u, u; u, 3u] beside two values of 1e300 gives a determinant that is 12% too large. NumPy gives the same.
-- Some matrices are refused although the small value would hardly change the answer.

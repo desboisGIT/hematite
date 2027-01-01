@@ -27,12 +27,11 @@ fn stacks(a: hematite.View<f64>, b: hematite.View<f64>, mut out: Vec<u8>) fails 
     }
 }
 
-// An answer, or an array without values when the call fails: one axis for a singular matrix and two for NotConverged.
+// An answer, or an array without values when the matrix is singular.
 fn put_answer(mut out: Vec<u8>, x: Result<hematite.Tensor<f64>, hematite.Error>) fails { hematite.Error } {
     match x {
         .Ok(y) => put(mut out, y)?,
         .Err(.Singular) => put(mut out, hematite.Tensor.zeros<f64>([0])?)?,
-        .Err(.NotConverged) => put(mut out, hematite.Tensor.zeros<f64>([0, 0])?)?,
         .Err(e) => fail e,
     }
 }

@@ -414,11 +414,11 @@ priv fn invert_lower(mut y: [f64], t: [f64], n: u64, from: u64, to: u64, mut w: 
     invert_lower(mut y, t, n, mid, to, mut w)
 }
 
-// The product of the pivots times 2^scale, with a minus for each exchange. Powers of two are kept apart, so that only the result can leave the range of f64.
+// The product of the pivots, with a minus for each exchange. Powers of two are kept apart, so that only the result can leave the range of f64.
 @overflow(wrap)
-priv fn pivot_product(lu: [f64], n: u64, swaps: [u64], scale: i64) -> f64 {
+priv fn pivot_product(lu: [f64], n: u64, swaps: [u64]) -> f64 {
     let out = 1.0f64
-    let power = scale
+    let power: i64 = 0
     for i in 0..n {
         let pivot = lu[i * n + i]
         out = without_power(out * without_power(if swaps[i] != i { -pivot } else { pivot }, mut power), mut power)
@@ -500,16 +500,11 @@ priv fn into_range(mut x: [f64]) -> i64 {
     k
 }
 
-// The same for the matrix of equations, whose values are never multiplied with each other. Very small ones
-// lose digits. Very large ones can overflow, and their answers can be too small to keep all digits. They are left alone when a value would
-// lose digits itself. The second result says whether elimination could still overflow.
+// The same for the matrix of equations, whose values are never multiplied with each other. Only very small ones need it, because they
+// lose digits. The second result says whether elimination could overflow. NaN sends a matrix with very different large values to `solve_wide`.
 priv fn with_room(mut x: [f64], n: u64) -> (i64, bool) {
     let top = top_size(x)
-    if top >= LARGE {
-        for v in x { if v != 0.0 && v.abs() < 1.0e-269 { return (0, true) } }
-        stretch(mut x, -64)
-        return (64, may_overflow(top * 5.421010862427522e-20, n))
-    }
+    if top >= LARGE && mixed(x, top) { std.slice.fill(mut x, std.f64.NAN) }
     if top > 1.0e-10 { return (0, may_overflow(top, n)) }
     (into_range(mut x), may_overflow(1.0, n))
 }
@@ -562,6 +557,12 @@ priv const LARGE: f64 = 1.0e289
 @inline(always)
 priv fn may_overflow(top: f64, n: u64) -> bool { top >= LARGE || (n > 64 && top.log2() + n.to_f64() > 1020.0) }
 
+// Whether rounding can lose a value completely, so that a zero pivot does not mean a singular matrix.
+priv fn mixed(x: [f64], top: f64) -> bool {
+    for v in x { if v != 0.0 && v.abs() < top * 1.0e-100 { return true } }
+    false
+}
+
 @overflow(wrap)
 priv fn all_finite(x: [f64]) -> bool {
     // Zero times a number is zero, and NaN for anything else.
@@ -586,96 +587,129 @@ priv fn all_finite(x: [f64]) -> bool {
     true
 }
 
-// An infinite pivot would give an ordinary but wrong answer. Factors that overflowed become NaN, and so does every answer from them.
-// `solve_apart` then finds the answer in another way. True when the matrix is singular.
-priv fn spoil_overflow(mut lu: [f64], singular: bool, risky: bool) -> bool {
-    if !risky || all_finite(lu) { return singular }
-    std.slice.fill(mut lu, std.f64.NAN)
-    false
+// An infinite pivot would give an ordinary but wrong answer. Factors that overflowed or have a zero pivot become NaN, and so does
+// every answer from them. `solve_wide` then finds the answer in another way, or calls the matrix singular.
+priv fn spoil_overflow(mut lu: [f64], singular: bool, risky: bool) {
+    if singular || (risky && !all_finite(lu)) { std.slice.fill(mut lu, std.f64.NAN) }
 }
 
-// The power of two in a number that is not zero.
-priv fn exponent(x: f64) -> i64 {
-    let e = (x.to_bits() >> 52 & 2047).to_i64()
-    if e == 0 { exponent(x * 18014398509481984.0) - 54 } else { e - 1023 }
+// The number m 2^e, with m from 1 to 2 or 0. It cannot overflow or underflow, but is slow. Only for what overflowed in f64.
+@derive(Copy)
+priv struct Wide {
+    m: f64
+    e: i64
 }
 
-// x 2^k for any k, rounded once.
-priv fn moved(x: f64, k: i64) -> f64 {
-    if x == 0.0 || !x.is_finite() { return x }
-    let e = exponent(x)
-    let full = if e < -1022 { x * 18014398509481984.0 } else { x }
-    let one = std.f64.from_bits((full.to_bits() & 0x800f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000)
-    let m = e + k
-    if m > 1023 { return one * std.f64.INFINITY }
-    if m >= -1022 { return one * std.f64.pow(2.0, m.to_f64()) }
-    one * 1.1102230246251565e-16 * std.f64.pow(2.0, std.num.max(m + 53, -1074i64).to_f64())
+priv const WIDE_ZERO: Wide = Wide { m: 0.0, e: -1000000000000 }
+
+priv fn wide_of(x: f64, e: i64) -> Wide {
+    if x == 0.0 { return WIDE_ZERO }
+    let bits = x.to_bits()
+    let own = (bits >> 52 & 2047).to_i64()
+    // A subnormal number, times 2^54.
+    if own == 0 { return wide_of(x * 18014398509481984.0, e - 54) }
+    Wide { m: std.f64.from_bits((bits & 0x800f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000), e: e + own - 1023 }
 }
 
-// The factors of a matrix whose rows and columns were divided by powers of two, so that all have about the same largest value, 2^top.
-// This is for matrices whose elimination overflowed.
-priv struct Even {
-    f: Lu
-    rows: Vec<i64>
-    columns: Vec<i64>
-    top: i64
+priv fn wides(x: [f64]) -> Vec<Wide> { Vec.from_fn(x.len(), |i| wide_of(x[i], 0)) }
+
+// Rounded once, also to a subnormal number.
+priv fn Wide.narrow(x: Wide) -> f64 {
+    if x.m == 0.0 { return 0.0 }
+    if x.e > 1023 { return x.m * std.f64.INFINITY }
+    if x.e >= -1022 { return x.m * std.f64.pow(2.0, x.e.to_f64()) }
+    x.m * 1.1102230246251565e-16 * std.f64.pow(2.0, std.num.max(x.e + 53, -1074i64).to_f64())
 }
 
-// Fails with NotConverged when a value would lose digits, or when this is not enough.
+priv fn Wide.over(x: Wide, y: Wide) -> Wide { wide_of(x.m / y.m, x.e - y.e) }
+
+// z - x y. The product is rounded first, as in the first try, so that equal numbers leave zero and not a rounding error.
+@inline(always)
+priv fn Wide.less(z: Wide, x: Wide, y: Wide) -> Wide {
+    if x.m == 0.0 || y.m == 0.0 { return z }
+    let apart = x.e + y.e - z.e
+    if apart < -200 { return z }
+    if apart > 200 { return wide_of(-(x.m * y.m), x.e + y.e) }
+    let scale = std.f64.from_bits((apart + 1023).to_u64() << 52)
+    wide_of(z.m - x.m * y.m * scale, z.e)
+}
+
+// L below the diagonal and U on and above it. Row i of them is row order[i] of the matrix. Gives the determinant, which is zero when there is
+// no pivot. Pivots are compared by their share of the largest value left in their row. Otherwise a row of large values would wipe out a
+// row of small ones.
 @overflow(wrap)
-priv fn even_lu(move a: Vec<f64>, n: u64) -> Even fails { linalg.Error } {
-    let none = -10000i64
-    let rows = Vec.filled(n, none)
-    let columns = Vec.filled(n, none)
-    for i in 0..n {
-        for v in a[i * n..(i + 1) * n] { if v != 0.0 { rows[i] = std.num.max(rows[i], exponent(v)) } }
-        for j in 0..n {
-            let v = a[i * n + j]
-            if v != 0.0 { columns[j] = std.num.max(columns[j], exponent(v) - rows[i]) }
-        }
-    }
-    // As high as elimination allows, so that small values keep their digits.
-    let top = std.num.max(1020 - n.to_i64(), 0i64)
-    for i in 0..n {
-        for j in 0..n {
-            let v = a[i * n + j]
-            if v == 0.0 { continue }
-            let k = top - rows[i] - columns[j]
-            if exponent(v) + k < -1022 { fail .NotConverged }
-            a[i * n + j] = moved(v, k)
-        }
-    }
-    let f = Lu.new(move a, n)
-    if !all_finite(f.lu) { fail .NotConverged }
-    Even { f, rows, columns, top }
-}
-
-// a x = b once more, for a matrix or an answer that overflowed. Each column is solved alone. Its values go in groups of similar size,
-// so that small ones keep their digits beside large ones.
-@overflow(wrap)
-priv fn solve_apart(move a: Vec<f64>, b: [f64], n: u64, cols: u64) -> Vec<f64> fails { linalg.Error } {
-    let e = even_lu(move a, n)?
-    if e.f.singular { fail .Singular }
-    let x = Vec.filled(n * cols, 0.0f64)
-    for c in 0..cols {
-        let side = Vec.from_fn(n, |i| b[i * cols + c])
-        loop {
-            let most = -10000i64
-            for i in 0..n { if side[i] != 0.0 { most = std.num.max(most, exponent(side[i]) - e.rows[i]) } }
-            if most == -10000 { break }
-            let part = Vec.filled(n, 0.0f64)
-            for i in 0..n {
-                if side[i] == 0.0 || exponent(side[i]) - e.rows[i] < most - 400 { continue }
-                // 2^-500 below the matrix, which leaves room on both sides of the answer.
-                part[i] = moved(side[i], e.top - 500 - most - e.rows[i])
-                side[i] = 0.0
+priv fn eliminate_wide(mut a: [Wide], n: u64, mut order: [u64]) -> Wide {
+    for i in 0..n { order[i] = i }
+    let product = wide_of(1.0, 0)
+    for k in 0..n {
+        let best = k
+        let most = WIDE_ZERO.e
+        for i in k..n {
+            let x = a[i * n + k]
+            if x.m == 0.0 { continue }
+            let size = WIDE_ZERO.e
+            for y in a[i * n + k..(i + 1) * n] { size = std.num.max(size, y.e) }
+            let share = x.e - size
+            if share > most || (share == most && x.m.abs() > a[best * n + k].m.abs()) {
+                best = i
+                most = share
             }
-            let y = e.f.solve(part, 1)?
-            if !all_finite(y) { fail .NotConverged }
-            for j in 0..n { x[j * cols + c] += moved(y[j], 500 + most - e.columns[j]) }
+        }
+        let pivot = a[best * n + k]
+        if pivot.m == 0.0 { return WIDE_ZERO }
+        product = wide_of(product.m * (if best == k { pivot.m } else { -pivot.m }), product.e + pivot.e)
+        if best != k {
+            order.swap(k, best)
+            for j in 0..n { a.swap(k * n + j, best * n + j) }
+        }
+        for i in k + 1..n {
+            if a[i * n + k].m == 0.0 { continue }
+            let by = a[i * n + k].over(pivot)
+            a[i * n + k] = by
+            for j in k + 1..n { a[i * n + j] = a[i * n + j].less(by, a[k * n + j]) }
         }
     }
-    x
+    product
+}
+
+// a x = b once more, for a matrix or an answer that overflowed, or a zero pivot. Each round solves for what the last one left and removes
+// about 16 digits of the error, until no value changes much. Two rounds are usual, and values of very different sizes need up to 40.
+// A nearly singular matrix may never get there.
+@overflow(wrap)
+priv fn solve_wide(a: [f64], b: [f64], n: u64, cols: u64) -> Vec<f64> fails { linalg.Error } {
+    let copy = a.to_vec()
+    let (_, risky) = with_room(mut copy, n)
+    if !risky && !mixed(a, top_size(a)) && Lu.new(move copy, n).singular { fail .Singular }
+    let whole = wides(a)
+    let lu = whole.clone()
+    let order = Vec.filled(n, 0u64)
+    if eliminate_wide(mut lu, n, mut order).m == 0.0 { fail .Singular }
+    let out = Vec.filled(n * cols, 0.0f64)
+    for c in 0..cols {
+        let x = Vec.filled(n, WIDE_ZERO)
+        for _ in 0..40 {
+            let y = Vec.from_fn(n, |i| wide_less_row(wide_of(b[order[i] * cols + c], 0), whole[order[i] * n..(order[i] + 1) * n], x))
+            for i in 0..n { y[i] = wide_less_row(y[i], lu[i * n..i * n + i], y) }
+            let settled = true
+            for step in 0..n {
+                let i = n - 1 - step
+                y[i] = wide_less_row(y[i], lu[i * n + i + 1..(i + 1) * n], y[i + 1..n]).over(lu[i * n + i])
+                x[i] = x[i].less(wide_of(-1.0, 0), y[i])
+                if y[i].e > std.num.max(x[i].e - 45, -1075) { settled = false }
+            }
+            if settled { break }
+        }
+        for i in 0..n { out[i * cols + c] = x[i].narrow() }
+    }
+    out
+}
+
+// z - row x.
+@overflow(wrap)
+priv fn wide_less_row(z: Wide, row: [Wide], x: [Wide]) -> Wide {
+    let left = z
+    for k in 0..row.len() { left = left.less(row[k], x[k]) }
+    left
 }
 
 // Whether some rows or columns are much smaller than others, in an m by n matrix or a symmetric one given by its upper triangle.
@@ -813,7 +847,7 @@ priv fn invert_small(lu: [f64], n: u64, swaps: [u64], mut y: [f64]) {
 
 // Solve for right sides of n rows and `cols` columns, one after another in x. Right side i belongs to matrix `owners[i]` of a.
 // x gets the results.
-priv fn solve_stack(mut a: Vec<f64>, n: u64, mut x: Vec<f64>, cols: u64, owners: [u64]) fails { linalg.Error } {
+priv fn solve_stack(mut a: Vec<f64>, n: u64, mut x: Vec<f64>, cols: u64, owners: [u64]) {
     let size = n * n
     let count = a.len() / size
     let wide = n * cols
@@ -824,7 +858,7 @@ priv fn solve_stack(mut a: Vec<f64>, n: u64, mut x: Vec<f64>, cols: u64, owners:
         let (scale, risky) = with_room(mut part, n)
         scales.push(scale)
         let singular = eliminate_small(mut part, n, mut swaps[i * n..(i + 1) * n])
-        if spoil_overflow(mut part, singular, risky) { fail .Singular }
+        spoil_overflow(mut part, singular, risky)
     }
     for i in 0..owners.len() {
         let k = owners[i]
@@ -838,11 +872,11 @@ priv fn solve_stack(mut a: Vec<f64>, n: u64, mut x: Vec<f64>, cols: u64, owners:
 // The same from LU_FROM rows on. `matrix(k)` gives one of the `count` matrices. They stay in memory only when some have several right sides.
 priv fn solve_large_stack(count: u64, matrix: u64 -> Vec<f64>, n: u64, mut x: Vec<f64>, cols: u64, owners: [u64]) fails { linalg.Error } {
     if owners.len() == count {
-        for i in 0..count { solve_part(scaled_lu(matrix(i), n)?, mut x, i, cols)? }
+        for i in 0..count { solve_part(scaled_lu(matrix(i), n), mut x, i, cols)? }
         return
     }
     let factors = Vec.with_capacity<ScaledLu>(count)
-    for k in 0..count { factors.push(scaled_lu(matrix(k), n)?) }
+    for k in 0..count { factors.push(scaled_lu(matrix(k), n)) }
     for i in 0..owners.len() { solve_part(factors[owners[i]], mut x, i, cols)? }
 }
 
@@ -852,11 +886,11 @@ priv struct ScaledLu {
     scale: i64
 }
 
-priv fn scaled_lu(move a: Vec<f64>, n: u64) -> ScaledLu fails { linalg.Error } {
+priv fn scaled_lu(move a: Vec<f64>, n: u64) -> ScaledLu {
     let (scale, risky) = with_room(mut a, n)
     let f = Lu.new(move a, n)
-    f.singular = spoil_overflow(mut f.lu, f.singular, risky)
-    if f.singular { fail .Singular }
+    spoil_overflow(mut f.lu, f.singular, risky)
+    f.singular = false
     ScaledLu { f, scale }
 }
 
@@ -872,7 +906,7 @@ priv fn solve_part(a: ScaledLu, mut x: Vec<f64>, i: u64, cols: u64) fails { lina
 }
 
 // The inverses of the n by n matrices in a, for n below LU_FROM.
-priv fn invert_stack(mut a: Vec<f64>, n: u64) -> Vec<f64> fails { linalg.Error } {
+priv fn invert_stack(mut a: Vec<f64>, n: u64) -> Vec<f64> {
     let size = n * n
     let out = Vec.filled(a.len(), 0.0f64)
     let swaps = Vec.filled(n, 0u64)
@@ -881,7 +915,7 @@ priv fn invert_stack(mut a: Vec<f64>, n: u64) -> Vec<f64> fails { linalg.Error }
         let y = out.slice_mut(i * size, (i + 1) * size)
         let (k, risky) = with_room(mut part, n)
         let singular = eliminate_small(mut part, n, mut swaps)
-        if spoil_overflow(mut part, singular, risky) { fail .Singular }
+        spoil_overflow(mut part, singular, risky)
         invert_small(part, n, swaps, mut y)
         stretch(mut y, -k)
     }
@@ -889,7 +923,7 @@ priv fn invert_stack(mut a: Vec<f64>, n: u64) -> Vec<f64> fails { linalg.Error }
 }
 
 priv fn invert_large(move a: Vec<f64>, n: u64) -> Vec<f64> fails { linalg.Error } {
-    let parts = scaled_lu(move a, n)?
+    let parts = scaled_lu(move a, n)
     let x = parts.f.inverse()?
     stretch(mut x, -parts.scale)
     x
@@ -906,7 +940,7 @@ priv fn keep_result(mut out: Vec<f64>, move part: Vec<f64>, count: u64) {
 }
 
 // Zero exactly when `solve` calls the matrix singular, unless the result underflows.
-priv fn factor_determinant(move a: Vec<f64>, n: u64) -> f64 fails { linalg.Error } {
+priv fn factor_determinant(move a: Vec<f64>, n: u64) -> f64 {
     let risky = may_overflow(top_size(a), n)
     let kept: Vec<f64> = if risky { a.clone() } else { [] }
     let swaps: Vec<u64> = []
@@ -918,12 +952,10 @@ priv fn factor_determinant(move a: Vec<f64>, n: u64) -> f64 fails { linalg.Error
         a = lu
         swaps = own
     }
-    if !risky || all_finite(a) { return pivot_product(a, n, swaps, 0) }
-    let e = even_lu(move kept, n)?
-    if e.f.singular { return 0.0 }
-    let scale = -e.top * n.to_i64()
-    for i in 0..n { scale += e.rows[i] + e.columns[i] }
-    pivot_product(e.f.lu, n, e.f.swaps, scale)
+    if !risky || all_finite(a) { return pivot_product(a, n, swaps) }
+    let u = wides(kept)
+    let order = Vec.filled(n, 0u64)
+    eliminate_wide(mut u, n, mut order).narrow()
 }
 
 // L of each n by n matrix in a, in place. The matrices have zeros above the diagonal.

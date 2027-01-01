@@ -106,7 +106,7 @@ priv fn keep_columns(mut out: Vec<f64>, rows: [f64], count: u64, size: u64, time
 
 /// Solve a x = b for a square matrix or a stack of them. `b` is one vector for every matrix when it has one axis. Otherwise it
 /// holds matrices of columns, and the leading axes of `a` and `b` broadcast. Fails with `Singular` when a matrix has an exact zero pivot.
-/// A nearly singular matrix gives a result with a large error, as in NumPy. `NotConverged` means that elimination overflowed, and scaling could not help.
+/// A nearly singular matrix gives a result with a large error, as in NumPy.
 pub fn View.solve<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
     check_square(a)?
     let n = a.shape()[a.rank() - 1]
@@ -137,17 +137,24 @@ pub fn View.solve<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> T
 // Solve for the right sides in x, a copy of b, each with its matrix in `owners`. Without columns there are none, but a singular matrix is still refused.
 priv fn solve_all<T: Element + Copy + std.Storable>(a: View<T>, count: u64, b: View<T>, mut x: Vec<f64>, owners: [u64]) fails { Error } {
     let n = a.shape()[a.rank() - 1]
-    let columns = if owners.is_empty() { 0 } else { x.len() / (owners.len() * n) }
+    if owners.is_empty() {
+        for k in 0..count {
+            if all_finite(scaled_lu(one_matrix(a, k), n).f.lu) { continue }
+            let _ = solve_wide(one_matrix(a, k), [], n, 0) catch { e => fail refusal(e) }
+        }
+        return
+    }
+    let columns = x.len() / (owners.len() * n)
     if n < LU_FROM {
         let data = widened(a)
-        solve_stack(mut data, n, mut x, columns, owners) catch { e => fail refusal(e) }
+        solve_stack(mut data, n, mut x, columns, owners)
     } else {
         solve_large_stack(count, |k| one_matrix(a, k), n, mut x, columns, owners) catch { e => fail refusal(e) }
     }
     if !all_finite(x) { finish_overflow(a, n, widened(b), mut x, columns, owners)? }
 }
 
-// Every overflow on the way leaves an infinity or NaN in x. Find those columns again with `solve_apart`. `sides` holds the right sides of all
+// Every overflow on the way leaves an infinity or NaN in x. Find those columns again with `solve_wide`. `sides` holds the right sides of all
 // answers, or one for all of them. Without `owners`, answer i belongs to matrix i.
 priv fn finish_overflow<T: Element + Copy + std.Storable>(a: View<T>, n: u64, sides: [f64], mut x: Vec<f64>, columns: u64, owners: [u64]) fails { Error } {
     let size = n * columns
@@ -157,7 +164,7 @@ priv fn finish_overflow<T: Element + Copy + std.Storable>(a: View<T>, n: u64, si
         if all_finite(part) { continue }
         let owner = if owners.is_empty() { i } else { owners[i] }
         let at = if shared { 0 } else { i * size }
-        let y = solve_apart(one_matrix(a, owner), sides[at..at + size], n, columns) catch { e => fail refusal(e) }
+        let y = solve_wide(one_matrix(a, owner), sides[at..at + size], n, columns) catch { e => fail refusal(e) }
         for c in 0..columns {
             if all_finite(column_of(part, columns, c)) { continue }
             // A column comes from one way only, because two answers of a nearly singular matrix can differ. If it is still not finite,
@@ -186,7 +193,7 @@ pub fn View.inverse<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> f
     check_square(a)?
     let n = a.shape()[a.rank() - 1]
     if n < LU_FROM {
-        let x = if a.is_empty() { [] } else { invert_stack(mut widened(a), n) catch { e => fail refusal(e) } }
+        let x = if a.is_empty() { [] } else { invert_stack(mut widened(a), n) }
         if !all_finite(x) { finish_overflow(a, n, linalg.identity(n), mut x, n, [])? }
         return rounded(a.shape(), x)?
     }
@@ -201,7 +208,7 @@ pub fn View.inverse<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> f
 pub fn View.determinant<T: Element + Copy + std.Storable>(a: View<T>) -> T fails { Error } {
     only_matrix(a)?
     check_square(a)?
-    Element.narrow<T>(factor_determinant(widened(a), a.shape()[0]) catch { e => fail refusal(e) })
+    Element.narrow<T>(factor_determinant(widened(a), a.shape()[0]))
 }
 
 /// Lower triangular L with a = L Lᵀ, for one matrix or each matrix in a stack. Reads the lower triangle of `a` only.

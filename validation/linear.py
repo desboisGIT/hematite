@@ -160,6 +160,14 @@ def exact_inverse(a):
     return det, [row[n:] for row in rows]
 
 
+def nearly_singular(rows):
+    """Whether f64 cannot tell the matrix from a singular one, also after its rows and columns get equal sizes."""
+    for _ in range(12):
+        rows = [[v / max(map(abs, row)) for v in row] for row in rows]
+        rows = [list(row) for row in zip(*rows)]
+    return np.linalg.cond(np.array([[float(v) for v in row] for row in rows])) > 1e15
+
+
 TOP = Fraction(2) ** 1024
 LOW = Fraction(2) ** -1074
 
@@ -167,7 +175,7 @@ LOW = Fraction(2) ** -1074
 def mixed_matrix(rng, n):
     """Values near the largest f64 beside values of any other size."""
     a = rng.uniform(0.5, 1, (n, n)) * rng.choice([-1, 1], (n, n))
-    way = rng.integers(5)
+    way = rng.integers(6)
     if way == 0:
         # A power for each row and column.
         power = rng.integers(-1000, 1001, n)[:, None] // 2 + rng.integers(-1000, 1001, n) // 2
@@ -175,6 +183,11 @@ def mixed_matrix(rng, n):
         power = np.where(rng.random((n, n)) < 0.7, 1024, rng.integers(-1060, 1025, (n, n)))
     elif way == 2:
         power = np.where(rng.random((n, n)) < 0.3, 1024, rng.integers(-300, 300, (n, n)))
+    elif way == 5:
+        # A large block beside a diagonal of small values, and a few more values of any of these sizes.
+        sizes = rng.choice([1023, 1000, 965, 955, 0, -465, -930], 2)
+        edge = np.arange(n) < rng.integers(1, n + 1)
+        power = np.where(edge[:, None] & edge, sizes[0], np.where(np.eye(n) + (rng.random((n, n)) < 0.2) > 0, rng.choice([*sizes, 0], (n, n)), -3000))
     else:
         # Blocks on the diagonal, each of its own size.
         block = np.arange(n) // 2
@@ -187,8 +200,9 @@ def mixed_matrix(rng, n):
 
 def check_mixed(rng, record):
     """No answer may be wrong because elimination overflowed. A finite answer must solve a system close to the given one, in exact
-    arithmetic. An infinity or NaN needs an exact answer out of range. Counts the calls that were refused although the matrix has an inverse."""
-    systems, refused, cases = [], {1: 0, 2: 0}, 0
+    arithmetic. An infinity or NaN needs an exact answer out of range, and a refusal a matrix that is singular in f64. Counts the
+    refusals and wrong answers of such matrices."""
+    systems, refused, wrong, cases = [], 0, 0, 0
     for _ in range(1500):
         n = int(rng.integers(1, 7))
         # Sides up to 2^1024, and some with very small values beside large ones.
@@ -212,7 +226,7 @@ def check_mixed(rng, record):
 
         def column(name, x, side):
             """One column of an answer."""
-            nonlocal cases
+            nonlocal cases, wrong
             cases += 1
             side = [Fraction(float(v)) for v in side]
             if not np.isfinite(x).all():
@@ -220,6 +234,8 @@ def check_mixed(rng, record):
                     # It may count small singular values as zero, so the exact answer of the system says nothing.
                     return
                 assert exact, (name, a, x)
+                if nearly_singular(rows):
+                    return
                 true = [sum(v * w for v, w in zip(row, side)) for row in exact]
                 # Rounding may decide close to the end, or when the matrix is nearly singular also after its rows and columns get equal sizes.
                 tall = [max(map(abs, row)) for row in rows]
@@ -235,17 +251,22 @@ def check_mixed(rng, record):
             if name == "least squares":
                 left = [sum(rows[i][j] * left[i] for i in range(n)) for j in range(n)]
                 unit *= largest
-            record(f"mixed sizes: {name}", np.array([float(max(map(abs, left)) / unit)]) if unit else np.zeros(1), n)
+            error = float(max(map(abs, left)) / unit) if unit else 0.0
+            if name != "least squares" and error > 10 * EPS * n and nearly_singular(rows):
+                wrong += 1
+                return
+            record(f"mixed sizes: {name}", np.array([error]), n)
 
         for name, x, sides in (("solve", solved, b), ("inverse", inverse, np.eye(n)), ("least squares", least, b)):
             if x.size == 0:
-                refused[x.ndim] += exact is not None
+                refused += exact is not None
+                assert exact is None or nearly_singular(rows), (name, a)
                 continue
             for c in range(x.shape[1]):
                 column(name, x[:, c], sides[:, c])
         cases += 1
         if det.size == 0:
-            refused[det.ndim] += 1
+            raise AssertionError(a)
         elif exact is None:
             # Rounding can leave a small pivot where the exact one is zero.
             assert np.isfinite(det)
@@ -258,7 +279,7 @@ def check_mixed(rng, record):
                     record("mixed sizes: determinant", np.array([float(error / bound)]), n)
                 else:
                     assert abs(size) * (1 + near * 100 * bound) >= TOP, (a, det)
-    print(f"  mixed sizes: {cases} answers, refused although there is an inverse: {refused[1]} Singular, {refused[2]} NotConverged")
+    print(f"  mixed sizes: {cases} answers, nearly singular ones: {refused} refused and {wrong} wrong")
     return cases
 
 
