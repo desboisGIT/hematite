@@ -72,6 +72,7 @@ arange | hematite.Tensor.arange<T>(0, (n * n).to_i64())? | np.arange(0, n * n, d
 linspace | hematite.Tensor.linspace<T>(num<T>(0.0), num<T>(1.0), n * n)? | np.linspace(0., 1., n * n, dtype=dtype)
 uniform | hematite.Tensor.uniform<T>([n, n], mut rng)? | rng.random((n, n), dtype)
 normal | hematite.Tensor.normal<T>([n, n], mut rng)? | rng.standard_normal((n, n), dtype)
+shift | x.shift(1.5)? | x + 1.5
 """
 ROWS = [[part.strip() for part in line.split(" | ")] for line in JOBS.strip().splitlines()]
 SIZES, SAMPLES, SPAN = (8, 128, 1024), 7, 2_000_000

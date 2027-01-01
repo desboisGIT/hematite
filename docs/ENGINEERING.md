@@ -3425,3 +3425,66 @@ the whole mirrored spectrum and divided the norm by the length.
 The generated test compares each row with a separate transform, bit for bit.
 It includes negative steps, offsets, tails and independent inverse inputs.
 It caught a wrong root, a wrong inverse scale and a read from column zero in every block.
+
+## 2027-01-01 · Everyday functions measured again (#193)
+
+The [31 December survey](../benchmarks/results/apple-m4-survey.json) used `fc5b501` and Blood 0.0.28.
+Since then, `d53a955` wrote conversions and scalar arithmetic in one pass.
+`42609ae` batched normal draws and copies. `99006ee` added vector math.
+`2adfc21` searched for positions in blocks. The table includes all these changes and a new compiler.
+It cannot tell us how much the compiler alone helped.
+
+Median µs per call on an Apple M4. We requested one thread. Before is 31 December.
+Now is `787811e` with Blood 0.0.30 and NumPy 2.6.0 on the same machine.
+We ran [the survey](../benchmarks/survey.py) twice with `shift` added, once next to `scale` and once at the end.
+Each run timed both orders. We pooled the 28 samples per side. The ratio is Now divided by NumPy.
+The type is the input type for conversions. The old survey omitted `shift`.
+
+| Function | Type | 128² before | Now | NumPy | Ratio | 1024² before | Now | NumPy | Ratio |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| to f32 | f32 | 4.20 | 1.09 | 1.07 | 1.01 | 261.05 | 60.13 | 58.85 | 1.02 |
+| to f32 | f64 | 4.19 | 1.16 | 1.32 | 0.88 | 259.05 | 102.43 | 83.60 | 1.23 |
+| to f64 | f32 | 4.30 | 1.82 | 1.63 | 1.12 | 254.76 | 117.75 | 116.30 | 1.01 |
+| to f64 | f64 | 4.14 | 1.99 | 1.85 | 1.07 | 255.77 | 129.08 | 131.38 | 0.98 |
+| normal | f32 | 177.17 | 72.33 | 39.35 | 1.84 | 11505.40 | 4639.33 | 2607.54 | 1.78 |
+| normal | f64 | 171.90 | 59.95 | 60.85 | 0.99 | 11390.12 | 3721.04 | 3830.85 | 0.97 |
+| tan | f32 | 150.58 | 23.51 | 37.38 | 0.63 | 9814.06 | 1492.01 | 2354.31 | 0.63 |
+| tan | f64 | 150.42 | 47.69 | 48.79 | 0.98 | 9841.15 | 3028.29 | 3101.29 | 0.98 |
+| scale | f32 | 4.08 | 1.46 | 1.30 | 1.13 | 188.39 | 81.68 | 67.36 | 1.21 |
+| scale | f64 | 7.79 | 1.98 | 2.16 | 0.92 | 389.56 | 135.11 | 140.90 | 0.96 |
+| shift | f32 |   | 1.26 | 1.14 | 1.11 |   | 70.72 | 68.30 | 1.04 |
+| shift | f64 |   | 1.95 | 2.17 | 0.90 |   | 139.44 | 146.51 | 0.95 |
+| pow 3 | f32 | 150.87 | 39.96 | 38.28 | 1.04 | 9489.88 | 2531.98 | 2425.23 | 1.04 |
+| pow 0.7 | f32 | 148.46 | 40.15 | 38.33 | 1.05 | 9448.35 | 2526.62 | 2450.38 | 1.03 |
+| take rows | f32 | 4.93 | 1.08 | 2.10 | 0.52 | 263.14 | 64.32 | 93.92 | 0.68 |
+| take rows | f64 | 5.06 | 1.88 | 4.13 | 0.45 | 270.96 | 133.46 | 205.71 | 0.65 |
+| log1p | f32 | 83.27 | 22.45 | 29.29 | 0.77 | 5223.67 | 1416.25 | 1857.18 | 0.76 |
+| log1p | f64 | 79.74 | 37.48 | 44.98 | 0.83 | 5255.27 | 2375.73 | 2858.88 | 0.83 |
+| argmax | f32 | 15.60 | 1.99 | 6.03 | 0.33 | 991.87 | 116.12 | 366.46 | 0.32 |
+| argmax | f64 | 15.52 | 2.57 | 9.73 | 0.26 | 989.13 | 158.21 | 595.62 | 0.27 |
+| argmax of rows | f32 | 14.18 | 7.95 | 5.49 | 1.45 | 970.72 | 276.82 | 351.66 | 0.79 |
+| argmax of rows | f64 | 14.65 | 6.47 | 7.41 | 0.87 | 1000.05 | 244.09 | 568.77 | 0.43 |
+| copy every second column | f32 | 5.57 | 1.61 | 2.29 | 0.70 | 337.97 | 77.53 | 134.52 | 0.58 |
+| copy every second column | f64 | 5.54 | 2.12 | 2.37 | 0.89 | 335.83 | 113.73 | 134.61 | 0.84 |
+
+The largest ratio was 1.84 for f32 normal draws. Both types draw pairs of f64 numbers
+until a pair falls inside the unit circle. This keeps the seeded sequence and leaves the generator
+at the right position. A separate run copied columns with steps -1, -2, 3 and -5.
+Those ratios ranged from 1.23 to 1.72. We did not time every stride or other machines.
+
+### Variation between runs
+
+We alternated the original and expanded surveys on the same library. Some medians moved by more than 10%.
+For example, the first expanded run took 191 µs to take rows of a 1024² f32 array.
+Seven samples took 323 to 590 µs and seven took 57 to 60 µs. The original took 58 µs.
+Running that job alone took 63 and 73 µs. We could not explain the two groups.
+
+We ran jobs that rose by more than 10% in separate processes. Some stayed slower.
+For 128² f64 values, a plain copy took 2.04 µs alone and 1.34 in the original survey.
+A conversion to the same type took 1.96 and 1.38 µs. Both call the same copy.
+The library source was identical in all these runs. Timing depended on the program and the run.
+
+No kernel needed a change. We kept the same bits and the same tests.
+Three temporary faults failed tests. We halved the factor inside the square root for normal draws,
+read consecutive columns for step two and converted the first value of a block for every position.
+We removed all three before the full checks.

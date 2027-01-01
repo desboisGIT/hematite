@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The speed survey now includes `shift`. On an Apple M4, [all functions in #193](docs/ENGINEERING.md#2027-01-01--everyday-functions-measured-again-193) took at most 1.84 times NumPy’s time by the median at both sizes.
 - Faster: products with few columns, a matrix times a vector, arithmetic between an array and a row or a column, one number divided by an array, `hypot`, and `interp` with
   positions in order. Results keep their bits. [Twelve whole programs](benchmarks/programs/README.md) now take 0.77 times NumPy's time by the median on an Apple M4, and 1.32 before.
   One of them, a spectrogram, still takes twice NumPy's time.
