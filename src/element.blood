@@ -87,7 +87,7 @@ impl Element for f64 {
     @inline(always)
     fn four(xs: [f64], at: u64) -> simd<f64, 4> { std.simd.f64x4.load_slice(xs, at) }
     fn unit(mut rng: std.rand.Rng) -> f64 { rng.unit() }
-    fn row(x: Row<f64>, op: Binary, y: Row<f64>, mut dst: [f64]) { if !dst.is_empty() { Element.rows<f64>(x, 0, op, y, 0, dst.len(), mut dst) } }
+    fn row(x: Row<f64>, op: Binary, y: Row<f64>, mut dst: [f64]) { dense_f64(x.data[x.base.to_u64()..], op, y.data[y.base.to_u64()..], mut dst) }
     fn rows(x: Row<f64>, down: i64, op: Binary, y: Row<f64>, along: i64, width: u64, mut dst: [f64]) {
         // One loop for each operation, because a choice in every row takes long when rows are short.
         match op {
@@ -135,6 +135,23 @@ priv fn apply_f64(a: simd<f64, 4>, op: Binary, b: simd<f64, 4>) -> simd<f64, 4> 
         .Sub => a - b,
         .Mul => a * b,
         .Div => a / b,
+    }
+}
+
+// Two dense arrays. Apart from row_f64, because its other cases make this loop slower.
+@inline(never)
+priv fn dense_f64(xs: [f64], op: Binary, ys: [f64], mut dst: [f64]) {
+    // With equal lengths the loop needs one length check and not three.
+    let (a, b) = (xs[0..dst.len()], ys[0..dst.len()])
+    let i: u64 = 0
+    while dst.len() - i >= 4 {
+        let z = apply_f64(std.simd.f64x4.load_slice(a, i), op, std.simd.f64x4.load_slice(b, i))
+        std.simd.f64x4.store_slice(z, mut dst, i)
+        i += 4
+    }
+    while i < dst.len() {
+        dst[i] = element_f64(a[i], op, b[i])
+        i += 1
     }
 }
 
@@ -268,7 +285,7 @@ impl Element for f32 {
         std.simd.f64x4.from_array([s[0].to_f64(), s[1].to_f64(), s[2].to_f64(), s[3].to_f64()])
     }
     fn unit(mut rng: std.rand.Rng) -> f32 { (rng.next() >> 40).to_f32() / 16777216.0f32 }
-    fn row(x: Row<f32>, op: Binary, y: Row<f32>, mut dst: [f32]) { if !dst.is_empty() { Element.rows<f32>(x, 0, op, y, 0, dst.len(), mut dst) } }
+    fn row(x: Row<f32>, op: Binary, y: Row<f32>, mut dst: [f32]) { dense_f32(x.data[x.base.to_u64()..], op, y.data[y.base.to_u64()..], mut dst) }
     fn rows(x: Row<f32>, down: i64, op: Binary, y: Row<f32>, along: i64, width: u64, mut dst: [f32]) {
         // One loop for each operation, because a choice in every row takes long when rows are short.
         match op {
@@ -334,6 +351,23 @@ priv fn apply_f32(a: simd<f32, 8>, op: Binary, b: simd<f32, 8>) -> simd<f32, 8> 
         .Sub => a - b,
         .Mul => a * b,
         .Div => a / b,
+    }
+}
+
+// Two dense arrays. Apart from row_f32, because its other cases make this loop slower.
+@inline(never)
+priv fn dense_f32(xs: [f32], op: Binary, ys: [f32], mut dst: [f32]) {
+    // With equal lengths the loop needs one length check and not three.
+    let (a, b) = (xs[0..dst.len()], ys[0..dst.len()])
+    let i: u64 = 0
+    while dst.len() - i >= 8 {
+        let z = apply_f32(std.simd.f32x8.load_slice(a, i), op, std.simd.f32x8.load_slice(b, i))
+        std.simd.f32x8.store_slice(z, mut dst, i)
+        i += 8
+    }
+    while i < dst.len() {
+        dst[i] = element_f32(a[i], op, b[i])
+        i += 1
     }
 }
 

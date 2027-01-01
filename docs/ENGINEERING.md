@@ -3319,6 +3319,9 @@ Times of single steps in µs, before, now, and NumPy.
   the result. Packing is faster too, and so is filling the result with zeros. 64 × 8 times 8 × 1024: 71, 37, 8.6.
 - **Arithmetic with a row or a column** chooses its loop once and not in every row: 540, 263, 225 for a column minus a row.
 - **One number on the left**, as in `1 / x`, no longer fills the result first: 0.71, 0.41, 0.47.
+- **Two dense arrays into an existing one have their own loop again.** The first version of this change kept them in the loop with the row and column cases. The Linux machine measured 1.20 times the
+  time of before for 128 × 128, and the M4 1.3 to 1.4. The machine code had two more length checks for every four values. The loop now cuts both inputs to the length of the output first,
+  which leaves fewer checks than before the change: 1.80 µs before and 1.40 now at 128 × 128 on the M4.
 - **`hypot` takes four pairs at once**, with the steps of Blood's function. Unusual values go to that function. 215, 142, 95 for the image.
 - **`interp` tries up to four lines beside the last one** before it searches: 123, about 30, 75.
 
@@ -3328,8 +3331,6 @@ All results keep their bits. Each sum adds its products in the same order and is
 
 - A search in a window of 16 lines made `interp` only 10 to 15% faster.
 - Four steps and then that window made `interp` in random order take 1.5 times as long, and 1.6 times with steps of 20 lines. Now the distance is checked first.
-- On the Linux machine, `apply_into` with two 128 × 128 arrays took 1.20 times as long in two runs. Going back to the old loop conditions in `add` changed nothing, because this
-  workload does not use that loop. One row now chooses the operation before its loop too, like several rows.
 - Filling every result with zeros in one go made products of 1 to 3 rows slower. Results under 16 values keep the old loop.
 
 ### What is slower
