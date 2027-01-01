@@ -169,7 +169,7 @@ pub fn View.inverse<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> f
     rounded(a.shape(), x)?
 }
 
-/// Can overflow or underflow for large matrices. The empty matrix has determinant 1.
+/// Overflows or underflows only when the result itself is out of range, which happens easily for large matrices. The empty matrix has determinant 1.
 pub fn View.determinant<T: Element + Copy + std.Storable>(a: View<T>) -> T fails { Error } {
     only_matrix(a)?
     check_square(a)?
@@ -212,7 +212,8 @@ pub fn View.least_squares<T: Element + Copy + std.Storable>(a: View<T>, b: View<
     let cut = tolerance ?? (Element.precision<T>() * std.num.max(m.rows, m.columns).to_f64())
     if !(cut >= 0.0) { fail .InvalidBounds }
     let data = widened(a)
-    let (x, rank, values) = factor_least_squares(mut data, widened(b), m.rows, m.columns, columns, cut) catch { e => fail refusal(e) }
+    let side = widened(b)
+    let (x, rank, values) = factor_least_squares(mut data, mut side, m.rows, m.columns, columns, cut) catch { e => fail refusal(e) }
     let shape = b.shape().to_vec()
     shape[0] = m.columns
     LeastSquares { x: rounded(shape, x)?, rank, singular_values: rounded([values.len()], values)? }

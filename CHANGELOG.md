@@ -7,6 +7,8 @@
   No stack we measured took more than twice NumPy's time. See [the API](docs/API.md#stacks-of-matrices). `cholesky` of one matrix is faster too, by about a quarter with 32 to 128 rows.
 - New: `Graph.tanh`, `sinh`, `cosh`, `asin`, `acos` and `atan`, with gradients of any order. By [@CodewChinmay](https://github.com/CodewChinmay).
 - `pow(2.0)`, `pow(1.0)` and `pow(-1.0)` compute `x * x`, a copy and `1 / x` directly. By [@tedin7](https://github.com/tedin7).
+- Fixed: `solve`, `inverse`, `least_squares` and `determinant` with values near the limits of f64. Some gave infinity although the answer is an ordinary number,
+  and some matrices with very large and very small values were called `Singular`. Other results keep their bits, and the speed is the same.
 - Developed and tested on Blood 0.0.30.
 - New: `Graph.attention`, scaled dot-product attention with an optional mask, for any number of heads, and `Mask.causal` for texts. A query that may attend to
   nothing gives zeros. [The guide](docs/TRAINING.md#use-attention) shows several heads, and [an example](examples/recall.blood) shows what attention changes.

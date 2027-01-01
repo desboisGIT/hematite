@@ -1,0 +1,120 @@
+namespace hematite
+
+// Matrices and right sides near the ends of f64, where the answer itself is an ordinary number.
+
+priv fn two(power: f64) -> f64 { std.f64.pow(2.0, power) }
+
+// Ones on the diagonal, with other values in the first places.
+priv fn diagonal(n: u64, first: [f64]) -> Tensor<f64> fails { Error } {
+    let a = Tensor.eye<f64>(n)?
+    for i in 0..first.len() { a.set([i.to_i64(), i.to_i64()], first[i])? }
+    a
+}
+
+// Zeros, with other values in the first places.
+priv fn column(n: u64, first: [f64]) -> Tensor<f64> fails { Error } {
+    let b = Tensor.zeros<f64>([n])?
+    for i in 0..first.len() { b.set([i.to_i64()], first[i])? }
+    b
+}
+
+// Around each change of method.
+priv const SIZES: [u64; 6] = [2, 3, 15, 16, 33, 40]
+
+test "a large right side of a large matrix does not overflow" {
+    for n in SIZES {
+        let a = Tensor.eye<f64>(n)?.view().scale(two(100.0))?
+        a.set([0, 0], two(99.0))?
+        let b = column(n, [two(1023.0)])?
+        same_bits(a.view().solve(b.view())?.view(), column(n, [two(924.0)])?.view())
+        // The sum of two right sides is out of range, and the answer is not.
+        let h = two(1023.0)
+        let c = diagonal(n, [h, h])?
+        c.set([0, 1], -h)?
+        c.set([1, 0], h)?
+        same_bits(c.view().solve(column(n, [-h, h])?.view())?.view(), column(n, [0.0, 1.0])?.view())
+        // Four columns take another path. Each system of a stack keeps the bits of a single call.
+        let wide = b.view().reshape([n, 1])?.broadcast_to([n, 4])?.to_tensor()
+        same_bits(a.view().solve(wide.view())?.view().select(1, 3)?, column(n, [two(924.0)])?.view())
+        let stack = Tensor.zeros<f64>([2, n, n])?
+        for i in 0..n * n {
+            stack.data[i] = a.as_slice()[i]
+            stack.data[n * n + i] = c.as_slice()[i]
+        }
+        check_systems(stack.view(), b.view())?
+        check_systems(stack.view(), wide.view())?
+    }
+}
+
+test "a small pivot next to large values is not zero" {
+    for n in SIZES {
+        for (large, small) in [(600.0f64, -600.0f64), (1023.0, -1000.0), (1000.0, -1022.0)] {
+            let d = diagonal(n, [two(large), two(small)])?
+            same_bits(d.view().solve(d.view().select(1, 1)?)?.view(), column(n, [0.0, 1.0])?.view())
+            let exact = diagonal(n, [two(-large), two(-small)])?
+            same_bits(d.view().inverse()?.view(), exact.view())
+            assert d.view().determinant()? == two(large + small)
+        }
+        // The inverse of this pivot is out of range.
+        let d = diagonal(n, [1.0, two(-1030.0)])?
+        same_bits(d.view().solve(column(n, [1.0, two(-1030.0)])?.view())?.view(), column(n, [1.0, 1.0])?.view())
+        // In f32 these are the ends of the range.
+        let s = diagonal(n, [two(127.0), two(-149.0)])?.view().convert<f64, f32>()
+        let x = s.view().solve(s.view().select(1, 1)?)?
+        same_bits(x.view(), column(n, [0.0, 1.0])?.view().convert<f64, f32>().view())
+    }
+}
+
+test "a very small system keeps its digits" {
+    for n in SIZES {
+        // Only one binary digit is left below h.
+        let h = two(-1073.0)
+        let a = diagonal(n, [3.0, 3.0])?.view().scale(h)?
+        a.set([0, 1], h)?
+        a.set([1, 0], h)?
+        let x = a.view().solve(column(n, [h, 2.0 * h])?.view())?
+        assert gap(x.view(), column(n, [0.125, 0.625])?.view())? < 1.0e-15
+    }
+}
+
+test "least squares with large values does not overflow" {
+    for n in SIZES {
+        for power in [1022.0f64, 100.0, -1000.0] {
+            let h = two(power)
+            let a = Tensor.eye<f64>(n)?.view().scale(h)?
+            a.set([0, 1], h)?
+            a.set([1, 0], h)?
+            a.set([1, 1], -h)?
+            let f = a.view().least_squares(Tensor.full<f64>([n], 3.0 * h)?.view())?
+            let exact = Tensor.full<f64>([n], 3.0)?
+            exact.set([1], 0.0)?
+            assert gap(f.x.view(), exact.view())? < 1.0e-13 && f.rank == n
+            assert (f.singular_values.as_slice()[0] / h - 2.0f64.sqrt()).abs() < 1.0e-14
+        }
+        let a = diagonal(n, [1.0])?.view().convert<f64, f32>().view().scale(two(126.0))?
+        let f = a.view().least_squares(a.view().select(1, 1)?)?
+        assert gap(f.x.view().convert<f32, f64>().view(), column(n, [0.0, 1.0])?.view())? < 1.0e-6
+    }
+}
+
+test "a determinant in range does not overflow on the way" {
+    for n in [4u64, 15, 16, 33] {
+        let (h, l) = (two(600.0), two(-600.0))
+        for first in [[h, h, l, l], [l, l, h, h], [h, l, -h, l]] {
+            assert diagonal(n, first)?.view().determinant()? == if first[2] < 0.0 { -1.0 } else { 1.0 }
+        }
+        assert diagonal(n, [h, h, 1.0, 1.0])?.view().determinant()? == std.f64.INFINITY
+        assert diagonal(n, [l, -l, 1.0, 1.0])?.view().determinant()? == 0.0
+        assert diagonal(n, [l, l, 0.0, h])?.view().determinant()? == 0.0
+    }
+}
+
+test "scaling back rounds once" {
+    let x = [1.0f64 + two(-52.0), 1.5]
+    stretch(mut x, -1073)
+    assert x[0] == two(-1073.0) && x[1] == two(-1072.0) - two(-1074.0)
+    // Just above the middle between two subnormal numbers. Two steps would round it to the even one below.
+    let y = [two(-1000.0) * (1.0 + two(-52.0))]
+    stretch(mut y, -75)
+    assert y[0] == two(-1074.0)
+}

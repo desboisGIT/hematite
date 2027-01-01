@@ -314,9 +314,13 @@ priv fn tall_svd(mut a: [f64], m: u64, n: u64) -> linalg.Svd fails { linalg.Erro
 
 // The shortest x that minimizes |a x - b|, the rank and the singular values. Values up to `cut` times the largest count as zero.
 @overflow(wrap)
-priv fn factor_least_squares(mut a: [f64], b: [f64], m: u64, n: u64, cols: u64, cut: f64) -> (Vec<f64>, u64, Vec<f64>) fails { linalg.Error } {
+priv fn factor_least_squares(mut a: [f64], mut b: [f64], m: u64, n: u64, cols: u64, cut: f64) -> (Vec<f64>, u64, Vec<f64>) fails { linalg.Error } {
+    let scale = with_room(mut a)
+    let power = side_with_room(mut b, scale)
     if std.num.min(m, n) < SVD_FROM {
         let linalg.Lstsq { x, rank, values, .. } = linalg.lstsq(a, b, m, n, cols, cut)?
+        stretch(mut x, power)
+        stretch(mut values, scale)
         return (x, rank, values)
     }
     let f = factor_svd(mut a, m, n)?
@@ -330,5 +334,7 @@ priv fn factor_least_squares(mut a: [f64], b: [f64], m: u64, n: u64, cols: u64, 
     let x = Vec.filled(n * cols, 0.0f64)
     linalg.add_product(mut x, 0, cols, 1.0, linalg.turned(f.v, n), linalg.grid(parts, cols), n, f.few, cols)
     let linalg.Svd { values, .. } = f
+    stretch(mut x, power)
+    stretch(mut values, scale)
     (x, rank, values)
 }

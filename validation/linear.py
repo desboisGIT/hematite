@@ -73,6 +73,70 @@ def check_stacks(rng, record):
     return cases
 
 
+def check_scales(rng, record):
+    """Scales from 2^-1000 to 2^1000. A power of two changes no digit, so the answer is known from the matrix before scaling.
+    NumPy must agree where its own answer is finite. Answers outside the range of f64 are left out."""
+    cases = 0
+
+    def compare(name, ours, exact, power, theirs, unit):
+        """`exact` times 2^power is the answer. Each part is compared at the size it had before scaling."""
+        nonlocal cases
+        size = np.frexp(exact)[1] + power
+        if exact.size == 0 or size.max() > 1020 or size.min() < -1000:
+            return
+        cases += 1
+        record(f"scales: {name}", np.ldexp(ours, -power) - exact, unit)
+        if np.isfinite(theirs).all():
+            record(f"scales: {name} vs NumPy", np.ldexp(ours, -power) - np.ldexp(theirs, -power), unit)
+
+    def powers(*shape):
+        """Anywhere in the range, or all near one end of it."""
+        middle = rng.choice([-950, 0, 950, rng.integers(-950, 951)])
+        return np.clip(middle + rng.integers(-1000, 1001, shape) // rng.choice([1, 20]), -1000, 1000)
+
+    for n in (1, 2, 3, 8, 15, 16, 20, 33, 40):
+        for _ in range(24):
+            a = rng.standard_normal((n, n)) + 2 * np.sqrt(n) * np.eye(n)
+            b = rng.standard_normal((n, rng.choice([1, 5])))
+            # A power for each column of the matrix and one for the right side. Neither changes the order of the rows.
+            left, right = powers(n), int(powers())
+            big, side = np.ldexp(a, left), np.ldexp(b, right)
+            ours = probe(big, side)
+            x, inverse = np.linalg.solve(a, b), np.linalg.inv(a)
+            unit = n * np.linalg.cond(a)
+            with np.errstate(all="ignore"):
+                compare("solve", ours[7], x, (right - left)[:, None], np.linalg.solve(big, side), unit)
+                compare("inverse", ours[10], inverse, -left[:, None], np.linalg.inv(big), unit)
+                # NumPy takes the exponential of a sum of logarithms, whose error grows with the sum.
+                det = np.linalg.det(a)
+                compare("determinant", ours[11] / det, np.ones(()), int(left.sum() + np.frexp(det)[1]) - np.frexp(det)[1],
+                        np.full((), np.nan), unit)
+                # One power for the whole matrix, because others change the problem of least squares.
+                m, scale = n + int(rng.integers(0, 9)), int(powers())
+                tall = rng.standard_normal((m, n)) + 2 * np.sqrt(n) * np.eye(m, n)
+                side = rng.standard_normal((m, 2))
+                big, wide = np.ldexp(tall, scale), np.ldexp(side, right)
+                ours = probe(big, wide)
+                unit = m * np.linalg.cond(tall)
+                compare("least squares", ours[0], np.linalg.lstsq(tall, side, rcond=None)[0], right - scale,
+                        np.linalg.lstsq(big, wide, rcond=None)[0], unit)
+                compare("singular values", ours[1], np.linalg.svd(tall, compute_uv=False), scale, np.linalg.svd(big, compute_uv=False), unit)
+                # A stack with its own power for each matrix. Even ones, so that the Cholesky factor has a power of two as well.
+                scale = powers(3) // 2 * 2
+                s = np.stack([tall.T @ tall / m + np.eye(n)] * 3)
+                both = scale[:, None, None]
+                ours = probe(np.ldexp(s, both), np.ldexp(np.stack([b] * 3), right))
+                big = np.ldexp(s, both)
+                unit = n * np.linalg.cond(s[0]) * np.abs(s[0]).max()
+                solved = np.linalg.solve(s[0], b)
+                for i, k in enumerate(map(int, scale)):
+                    compare("stacked solve", ours[5][i], solved, right - k, np.linalg.solve(big[i], np.ldexp(b, right)), unit)
+                    compare("stacked inverse", ours[6][i], np.linalg.inv(s[0]), -k, np.linalg.inv(big[i]), unit)
+                    compare("Cholesky", ours[7][i], np.linalg.cholesky(s[0]), k // 2, np.linalg.cholesky(big[i]), unit)
+                    compare("eigenvalues", ours[8][i], np.linalg.eigvalsh(s[0]), k, np.linalg.eigvalsh(big[i]), unit)
+    return cases
+
+
 def check_factors(a, q, r, u, s, vt, record, scale):
     eye = np.eye(min(a.shape[-2:]))
     assert (q.shape, r.shape) == tuple(x.shape for x in np.linalg.qr(a))
@@ -94,6 +158,7 @@ def main():
     # Errors are in units of machine precision times the longer side,
     # and times the condition number where the problem itself amplifies them.
     def record(name, error, scale):
+        assert not np.isnan(error).any(), name
         worst[name] = max(worst.get(name, 0.0), float(np.max(np.abs(error), initial=0.0)) / (EPS * scale))
 
     cases = 0
@@ -116,17 +181,18 @@ def main():
             record("U orthonormal", u.T @ u - eye, size)
             record("V orthonormal", vt @ vt.T - eye, size)
             if m == n:
-                solved, _, _ = out[7:]
+                solved = out[7]
                 record("solve residual", a @ solved - b, size * max(1.0, np.abs(solved).max()))
                 sym = a + a.T
-                _, values, vectors = probe(sym, b)[7:]
+                values, vectors = probe(sym, b)[8:10]
                 record("eigenvalues vs NumPy", values - np.linalg.eigvalsh(sym), size * 2)
                 record("eigenvectors", sym @ vectors - vectors * values, size * 2)
             cases += 1
     stacks = check_stacks(rng, record)
+    scales = check_scales(rng, record)
     for name, value in worst.items():
         print(f"  {name}: {value:.2g}")
-    print(f"linear algebra: {cases} matrices and {stacks} stacks, worst error {max(worst.values()):.2g} units, limit 10")
+    print(f"linear algebra: {cases} matrices, {stacks} stacks and {scales} answers at other scales, worst error {max(worst.values()):.2g} units, limit 10")
     assert max(worst.values()) <= 10
 
 
