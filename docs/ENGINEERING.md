@@ -3680,3 +3680,6 @@ Each pair gives default and BLOOD_CPU=native with identical source.
 | expm1 | 3.344 / 3.327 | 1.382 / 1.335 | 3.111 / 3.072 | 1.654 / 1.248 |
 | tan | 1.299 / 1.199 | 1.352 / 1.286 | 2.447 / 2.082 | 2.555 / 2.103 |
 | matmul | 17.262 / 17.603 | 17.869 / 17.366 | 31.790 / 34.243 | 32.889 / 34.454 |
+
+On an Apple M4, two runs of the survey for each version by turns, 1024 squared, f64: `expm1` went from 3.12 to 1.8 ms, from 1.35 to 0.80 of NumPy's time,
+and in f32 from 1.45 to 0.61 of it. `exp` and `log1p` kept their time.
