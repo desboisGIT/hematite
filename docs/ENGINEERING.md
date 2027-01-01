@@ -3654,3 +3654,15 @@ of runs. Median of 21 samples in µs, before and after, f32 then f64.
 |---|---:|---:|---:|---:|
 | 128² | 15.43 | 6.26 | 15.62 | 6.42 |
 | 1024² | 995.71 | 395.13 | 1068.13 | 455.17 |
+
+## 2027-01-01. Finding the first extreme on the same Ryzen
+
+After the first pass, the winning block of up to 512 values was searched
+one element at a time. Skip whole vectors with no match, then find the first
+equal element in order. Opposite signed zeros still tie and NaNs still
+return during the first pass. Row argmax in the same runs, in µs.
+
+| Size | f32 before | f32 after | f64 before | f64 after |
+|---|---:|---:|---:|---:|
+| 128² | 3.10 | 1.70 | 4.20 | 2.49 |
+| 1024² | 140.57 | 53.75 | 217.67 | 98.32 |
