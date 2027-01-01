@@ -1,21 +1,20 @@
 # From NumPy to Hematite
 
-> This page describes `main`, which becomes v0.6. `blood pkg add` gives you v0.5.2, so read [the page for v0.5.2](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/NUMPY.md).
-
 Find a function by name or jump to [operators and indexing](#operators-and-indexing), [creation](#create-arrays), [shapes](#inspect-and-reshape),
 [joins](#join-and-repeat), [math](#math-on-each-element), [masks](#masks-positions-and-ordering),
 [statistics](#summaries-and-statistics), [Fourier transforms](#fourier-transforms) or [linear algebra](#products-and-linear-algebra).
 
 Each recipe covers the case shown. See the [API](API.md) for other axes and errors.
 Arrays hold f32 or f64. These examples use f64. A view borrows its data and cannot write it.
-A tensor owns its data. The `?` passes a Blood error to the caller.
+A tensor owns its data. For tensors `t` and `u`, write `t.add(u.view())?`.
+Use `t.view().reshape([4])?` for a borrowed view. `t.reshape([4])?` changes the tensor itself. The `?` passes a Blood error to the caller.
 
 - `a` and `b` are views of matrices `t` and `u`. The tests use `[[4, 1], [1, 3]]` and `[[2, 3], [4, 5]]`.
 - `x` and `y` are views of vectors `p` and `q`, with values `[-2, 1]` and `[2, 5]`. The flat buffer `values` holds the same numbers as `x`.
 - `s` is a scalar view, `c` a column view, `z` a view with nonfinite values and `m` a boolean mask.
   The tests supply a local random stream `rng` and the reference BLAS provider.
 
-An issue number links to planned work. **Roadmap** means a release goal without a dedicated issue.
+An issue number links to planned work.
 **Left out** means the operation does not fit Blood or the array model, or that existing calls cover it.
 
 ## Operators and indexing
@@ -207,7 +206,7 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | Rank | NumPy | Hematite | Differences and limits |
 |---:|---|---|---|
 | 2 | `np.dot(a, b)` | `a.matmul(b)?` | For matrices. Higher ranks broadcast batches. Requires a BLAS provider. |
-| 19 | `np.diag(a)` | [#5](https://github.com/desboisGIT/hematite/issues/5) | Planned for extracting the main diagonal. Construction from a vector is separate. |
+| 19 | `np.diag(a)` | [#5](https://github.com/desboisGIT/hematite/issues/5) | For a copy, use `hematite.einsum("ii->i", [t.view()])?` with a BLAS provider. A borrowed diagonal is planned. |
 | 28 | `np.linalg.inv(a)` | `a.inverse()?` | One square matrix or a stack. An exact zero pivot gives an error. |
 | 45 | `np.linalg.solve(a, x)` | `a.solve(x)?` | One square system or a stack, with the shape rules of NumPy 2. |
 | 49 | `np.linalg.pinv(a)` | `a.least_squares(hematite.Tensor.eye<f64>(a.shape()[0])?.view())?.x` | Solve against the identity. Rank cutoffs may differ. |
@@ -217,7 +216,7 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 88 | `np.linalg.svd(a, compute_uv=False)` | `a.svd()?.values` | Also computes thin factors. Singular values descend. Takes stacks. |
 | 95 | `np.linalg.cholesky(a)` | `a.cholesky()?` | Lower factor only. Ignores the upper triangle. Takes stacks. |
 | 98 | `np.linalg.det(a)` | `a.determinant()?` | One square matrix. No batch axes. |
-| 100 | `np.linalg.norm(x)` | [#7](https://github.com/desboisGIT/hematite/issues/7) | Vector norms only. Matrix norms need separate rules. |
+| 100 | `np.linalg.norm(x)` | [#7](https://github.com/desboisGIT/hematite/issues/7) | For this vector, use `x.pow(2.0).sum().sqrt()`. Squaring large values can overflow. |
 
 ## Where the ranks come from
 

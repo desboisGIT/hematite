@@ -9,9 +9,11 @@ Add it to a Blood package:
 
 `blood pkg search` lists Blood's own packages only, so Hematite does not appear there. After adding it, `blood map --sig 'hematite.*'` prints every signature.
 
-For training: `Graph` with `gradient`, `relu`, `conv2d`, `max_pool2d`, `mean_pool2d`, `layer_norm`, `dropout`, `log_softmax` and `cross_entropy`. `Adam` and `GradientDescent` with momentum. `to_safetensors` and `from_safetensors` for weights. A dense layer is `matmul` and `add`, and an embedding is `take`.
+Call methods on tensors or views. Pass other tensors as views, as in `a.add(b.view())?.scale(0.5)?`.
 
-Not in v0.5.2: no GPU, f32 and f64 only. One thread, except for large matrix products if you copy [threads.blood](https://github.com/desboisGIT/hematite/blob/v0.5.2/examples/threads.blood). No batch normalization, recurrent or attention layers yet. No integer arrays or sorting.
+For training: `Graph` with `gradient`, `relu`, `conv2d`, `max_pool2d`, `mean_pool2d`, `layer_norm`, `batch_norm`, `batch_norm_saved`, `attention`, `dropout`, `log_softmax` and `cross_entropy`. `Adam` and `GradientDescent` with momentum. `to_safetensors` and `from_safetensors` for weights. A dense layer is `matmul` and `add`, and an embedding is `take`.
+
+CPU only, with f32 and f64. No recurrent layers, integer tensors or sorting. The application can run [matrix products](https://github.com/desboisGIT/hematite/blob/v0.5.2/examples/threads.blood) and [reductions](https://github.com/desboisGIT/hematite/blob/main/examples/reductions.blood) on several threads.
 
 ## Use it
 
@@ -19,7 +21,7 @@ Not in v0.5.2: no GPU, f32 and f64 only. One thread, except for large matrix pro
 - [Train a network](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.2/docs/TRAINING.md): a guide with tested snippets for starting weights, training steps, embeddings, batches, dropout, gradient checks and saved weights.
 - [Small training program](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.2/examples/xor.blood): complete, 38 lines, with Adam.
 - [API](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.2/docs/API.md): every operation, its errors and edge cases, for v0.5.2.
-- [From NumPy](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.2/docs/NUMPY.md): the Hematite call for 72 of 100 common NumPy functions, tested, and what is missing.
+- [From NumPy](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.2/docs/NUMPY.md): tested calls and gaps for 100 common NumPy functions.
 - [Cookbook](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.2/docs/COOKBOOK.md): common loops and the call that replaces each one.
 - [Examples](https://github.com/desboisGIT/hematite/tree/v0.5.2/examples): correlation from a CSV, regression with several predictors, curve fitting, a Gaussian process, heat simulation, two networks that read digits and one that writes text.
 

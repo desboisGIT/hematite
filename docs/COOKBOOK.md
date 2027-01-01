@@ -1,12 +1,10 @@
 # From loops to Hematite
 
-> This page describes `main`, which becomes v0.6. `blood pkg add` gives you v0.5.2, so read [the page for v0.5.2](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/COOKBOOK.md).
-
 Common f64 loops and the call that replaces each one. Every row has a
 passing test with the same name in
 [cookbook_tests.blood](../examples/cookbook_tests.blood). In the table `a`,
 `b` and `x` are views, from `tensor.view()` or
-`hematite.View.from_slice<f64>(shape, values)?`.
+`hematite.View.from_slice<f64>(shape, values)?`. You can call the same methods on a tensor. For two tensors, write `a.matmul(b.view())?`.
 
 | The loop computes | Use | Test |
 |---|---|---|
@@ -19,7 +17,7 @@ passing test with the same name in
 | the same operation into one buffer | `a.apply_into(.Add, b, mut out)?` | reuse one output |
 | `x[i][j] += y[j]` in an array that you own | `t.apply(.Add, y)?` for the tensor `t`, also `.Sub`, `.Mul` and `.Div` | update an array in place |
 | `y[i] = x[i].sqrt()` | `x.sqrt()`, `exp()`, `log()`, `pow(2.0)`... | apply a function to every value |
-| `z[i][j] = (x[i][j] - mean[j]) / sd[j]` | subtract the means, then divide by `x.stddev_axis(0, 1, .Keep)?` | standardize columns |
+| `z[i][j] = (x[i][j] - mean[j]) / sd[j]` | `x.sub(mean.view())?.div(sd.view())?` with `mean = x.reduce_axis(0, .Mean, .Keep)?` and `sd = x.stddev_axis(0, 1, .Keep)?` for nonconstant columns | standardize columns |
 | the index of the largest value per row | `x.argmax_axis(1)?` | largest position in each row |
 | `if !x[i].is_finite() { 0.0 } else { x[i] }` | `x.is_finite().where(x, zero)?` | replace bad values |
 | `if x[i] > 0.0 { x[i] } else { 0.0 }` | `x.maximum(zero)?` | replace negative values with zero |
@@ -78,8 +76,8 @@ For distances between two sets of points, see the complete
 - **Results can change in the last digits.** `.Sum` and `.Mean` compensate
   for rounding, and BLAS may reorder additions. If your tests compare exact
   bits with a plain left-to-right loop, keep the loop or agree on a tolerance.
-- **Small fixed sizes rarely benefit.** Each view allocates its shape and
-  strides, so a 3 x 3 product in an inner loop is better as a fixed array.
+- **Small fixed sizes rarely benefit.** Views of up to four axes store their shape and
+  strides inline. Measure before replacing a loop over a fixed array.
   The first-party `math` package covers small geometry types.
 - **`blas.Ref` is a reference, not a fast path.** It suits small products
   and tests. For large ones use `hematite.Portable`, or a native provider if

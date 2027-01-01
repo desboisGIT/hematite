@@ -181,9 +181,9 @@
     </div>
     <div>
       <div class="bar needs-js" role="tablist" aria-label="Language"><button type="button" class="tab" role="tab" id="t-blood" aria-controls="p-blood" aria-selected="true">blood</button><button type="button" class="tab" role="tab" id="t-numpy" aria-controls="p-numpy" aria-selected="false" tabindex="-1">numpy</button></div>
-<pre role="tabpanel" id="p-blood" aria-labelledby="t-blood" tabindex="0"><b>let</b> means <i>=</i> x<i>.</i>view()<i>.</i>reduce_axis(<u>0</u><i>,</i> .Mean<i>,</i> .Keep)?
-<b>let</b> centered <i>=</i> x<i>.</i>view()<i>.</i>sub(means<i>.</i>view())?
-<b>let</b> gram <i>=</i> centered<i>.</i>view()<i>.</i>transpose()?
+<pre role="tabpanel" id="p-blood" aria-labelledby="t-blood" tabindex="0"><b>let</b> means <i>=</i> x<i>.</i>reduce_axis(<u>0</u><i>,</i> .Mean<i>,</i> .Keep)?
+<b>let</b> centered <i>=</i> x<i>.</i>sub(means<i>.</i>view())?
+<b>let</b> gram <i>=</i> centered<i>.</i>transpose()?
     <i>.</i>matmul(centered<i>.</i>view())?</pre>
 <pre role="tabpanel" id="p-numpy" aria-labelledby="t-numpy" tabindex="0" hidden>means <i>=</i> x<i>.</i>mean(axis<i>=</i><u>0</u><i>,</i> keepdims<i>=</i><b>True</b>)
 centered <i>=</i> x <i>-</i> means
@@ -192,12 +192,12 @@ gram <i>=</i> centered<i>.</i>T <i>@</i> centered
       <dl class="works">
         <dt>arrays</dt><dd>f32 and f64. slices, transposes and broadcasting without copying. joins, reductions, argmax and matrix products.</dd>
         <dt>science</dt><dd>solving equations, least squares, SVD and eigenvalues. elementwise math, masks, variance, covariance, correlation, running totals and random numbers.</dd>
-        <dt>training</dt><dd>exact gradients, convolution, pooling, layer normalization, dropout, cross-entropy, gradient descent and Adam. <a href="https://github.com/desboisGIT/hematite/blob/main/docs/TRAINING.md">train a network ↗</a></dd>
-        <dt>files</dt><dd>reads and writes NumPy .npy files, and safetensors files for weights.</dd>
+        <dt>training</dt><dd>exact gradients, convolution, pooling, attention, layer and batch normalization, dropout, cross-entropy, gradient descent and Adam. <a href="https://github.com/desboisGIT/hematite/blob/main/docs/TRAINING.md">train a network ↗</a></dd>
+        <dt>files</dt><dd>reads and writes numeric tables, NumPy .npy and .npz files, and safetensors files for weights.</dd>
         <dt>checked</dt><dd><span class="stamp">139,000+</span> comparisons with NumPy and exact arithmetic.</dd>
-        <dt>from numpy</dt><dd>72 of 100 common NumPy functions have a tested call. <a href="https://github.com/desboisGIT/hematite/blob/main/docs/NUMPY.md">look one up ↗</a></dd>
+        <dt>from numpy</dt><dd>81 of 100 common NumPy functions have a tested call. <a href="https://github.com/desboisGIT/hematite/blob/main/docs/NUMPY.md">look one up ↗</a></dd>
         <dt>speed</dt><dd>512 × 512 products with native BLAS ran level with NumPy on an Apple M4. <a href="https://github.com/desboisGIT/hematite/blob/main/benchmarks/README.md">raw results ↗</a></dd>
-        <dt class="rust">not yet</dt><dd>no GPU, f32 and f64 only. one thread, except for large matrix products if you <a href="https://github.com/desboisGIT/hematite/blob/main/examples/threads.blood">copy one file ↗</a>. no batch normalization, recurrent or attention layers yet. see <a href="#roadmap">what comes next</a>.</dd>
+        <dt class="rust">not yet</dt><dd>no GPU, f32 and f64 only. for parallel work, <a href="https://github.com/desboisGIT/hematite/blob/main/examples/threads.blood">copy the product example ↗</a> or <a href="https://github.com/desboisGIT/hematite/blob/main/examples/reductions.blood">the reduction example ↗</a>. no recurrent layers yet. see <a href="#roadmap">what comes next</a>.</dd>
       </dl>
     </div>
   </section>
@@ -233,8 +233,8 @@ gram <i>=</i> centered<i>.</i>T <i>@</i> centered
       <li data-ore=".7"><h3><span class="v">v0.3</span>everyday arrays</h3><p>released. f32 and f64 arrays from one implementation, fast matrix products in pure Blood, picking by position or mask, and linear algebra on top of <a href="https://github.com/gamenerds/blood-numerics">blood-numerics</a>.</p></li>
       <li data-ore=".6"><h3><span class="v">v0.4</span>automatic differentiation</h3><p>released. write a calculation once and get its exact gradient, through matrix products, solve and cholesky.</p></li>
       <li data-ore=".5"><h3><span class="v">v0.5</span>neural networks</h3><p>released. layers, optimizers and saved weights. a small convolutional network trains, saves, loads and predicts in Blood.</p></li>
-      <li data-ore=".32" class="next"><h3><span class="v">v0.6</span>speed and memory <span class="stamp">NEXT</span></h3><p>end of January. threads, faster math functions and fewer allocations. a faster exp and updates in place are already in v0.5. done when no everyday operation takes more than twice NumPy's time, except where we document why.</p></li>
-      <li data-ore=".19"><h3><span class="v">v0.7</span>more kinds of data</h3><p>February. integers, booleans, quantiles, einsum and CSV. done when the 100 most used NumPy functions have an equivalent, or a written reason why not.</p></li>
+      <li data-ore=".32"><h3><span class="v">v0.6</span>speed and memory</h3><p>released. the target was the end of January. parallel products and reductions, Fourier transforms, quantiles, einsum and CSV.</p></li>
+      <li data-ore=".19" class="next"><h3><span class="v">v0.7</span>more kinds of data <span class="stamp">NEXT</span></h3><p>February. integers, booleans and sorting. done when the 100 most used NumPy functions have an equivalent, or a written reason why not.</p></li>
       <li data-ore=".14"><h3><span class="v">v0.8</span>GPU</h3><p>March, if Blood has a stable way to reach one by then. done when the v0.5 network trains on a GPU by changing one line.</p></li>
       <li data-ore=".1"><h3><span class="v">v0.9</span>freeze and harden</h3><p>April. done when every public name has been reviewed and four weeks pass without a breaking change.</p></li>
       <li data-ore=".06"><h3><span class="v">v1.0</span>stable</h3><p>not before May. done when at least three independent projects have used hematite through two releases.</p></li>
@@ -352,10 +352,10 @@ const TOP = high.reduce((a, b) => Math.max(a, b), 0);
 /* Views: element (r, c) of a view reads number start + r * strides[0] + c * strides[1]. */
 const VIEWS = [
   { why: "every number, in the order it's stored.", call: "rock.view()", shape: [240, 300], strides: [300, 1], start: 0 },
-  { why: "read each row from its far end. a stride can be negative.", call: "rock.view().slice(1, hematite.Slice { step: -1 })?", shape: [240, 300], strides: [300, -1], start: 299 },
-  { why: "swap the two strides and the rock stands up.", call: "rock.view().transpose()?", shape: [300, 240], strides: [1, 300], start: 0 },
-  { why: "skip every other row and column.", call: "let every = hematite.Slice { step: 2 }\nrock.view().slice(0, every)?.slice(1, every)?", shape: [120, 150], strides: [600, 2], start: 0 },
-  { why: "one row, read 240 times over. its stride is 0.", call: "rock.view().select(0, 120)?.broadcast_to([240, 300])?", shape: [240, 300], strides: [0, 1], start: 36000 },
+  { why: "read each row from its far end. a stride can be negative.", call: "rock.slice(1, hematite.Slice { step: -1 })?", shape: [240, 300], strides: [300, -1], start: 299 },
+  { why: "swap the two strides and the rock stands up.", call: "rock.transpose()?", shape: [300, 240], strides: [1, 300], start: 0 },
+  { why: "skip every other row and column.", call: "let every = hematite.Slice { step: 2 }\nrock.slice(0, every)?.slice(1, every)?", shape: [120, 150], strides: [600, 2], start: 0 },
+  { why: "one row, read 240 times over. its stride is 0.", call: "rock.select(0, 120)?.broadcast_to([240, 300])?", shape: [240, 300], strides: [0, 1], start: 36000 },
 ];
 let view = 0;
 /* One particle per number: where it is, where it's going, and which number it shows. */

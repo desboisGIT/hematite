@@ -19,7 +19,7 @@ pub fn main() fails { hematite.Error, std.sys.IoError } {
     provide { std.sys.Host } {
         // Three samples of two features.
         let x = hematite.Tensor.from_vec<f64>([3, 2], [1.0, 10.0, 2.0, 20.0, 3.0, 60.0])?
-        let means = x.view().reduce_axis(0, .Mean, .Keep)?
+        let means = x.reduce_axis(0, .Mean, .Keep)?
         std.sys.Stdio.write_out("${means.as_slice().to_vec()}\n")?   // [2.0, 30.0]
     }
 }
@@ -35,12 +35,14 @@ Save it as `main.blood`, use the name of your package as the namespace, and run 
 
 Tested on Blood 0.0.28 and 0.0.30. Blood is pre-alpha. Hematite runs on the CPU. There are no integer arrays or sorting yet: see [what is missing](docs/NUMPY.md).
 
+Call methods directly on tensors. Pass other tensors as views, as in `a.add(b.view())?`. In the table, `g` takes graph nodes.
+
 | You need | You write |
 |---|---|
-| Matrix product, broadcasting | `a.matmul(b)?`, `x.sub(means.view())?` |
+| Matrix product, broadcasting | `a.matmul(b.view())?`, `x.sub(means.view())?` |
 | Mean, standard deviation, correlation | `x.reduce_axis(0, .Mean)?`, `x.stddev_axis(0, 1)?`, `x.correlation()?` |
-| Least squares, linear systems, SVD | `a.least_squares(b)?.x`, `a.solve(b)?`, `a.svd()?` |
-| Slices, masks, argmax | `x.slice(0, hematite.Slice { step: 2 })?`, `x.compare(.Gt, limit)?`, `x.argmax_axis(1)?` |
+| Least squares, linear systems, SVD | `a.least_squares(b.view())?.x`, `a.solve(b.view())?`, `a.svd()?` |
+| Slices, masks, argmax | `x.slice(0, hematite.Slice { step: 2 })?`, `x.compare(.Gt, limit.view())?`, `x.argmax_axis(1)?` |
 | Gradients of your own function | `g.gradient(loss, [weights])?` with a `hematite.Graph` |
 | Layers and losses | `g.conv2d(x, filters)?`, `g.layer_norm(x)?`, `g.dropout(x, 0.1, mut rng)?`, `g.cross_entropy(scores, classes)?` |
 | Training, saved weights | `adam.step(mut weights, g.values(slopes)?)?`, `hematite.to_safetensors(weights)?` |
@@ -55,8 +57,8 @@ Raw Blood is a plain loop that calls `exp`, `ln`, `sin` or `cos` on each number.
 take 1.1 to 1.3 times as long. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
 and [where NumPy is faster](#evidence-and-limits).
 
-New in v0.5: layers, optimizers and saved weights for small and medium networks. Start with [a complete example](#train-a-network) or
-[the training guide](docs/TRAINING.md). Speed and memory come next. See [the roadmap](docs/ROADMAP.md).
+Use layers, optimizers and saved weights for small and medium networks. Start with [a complete example](#train-a-network) or
+[the training guide](docs/TRAINING.md). See [the roadmap](docs/ROADMAP.md).
 
 <a href="docs/ROADMAP.md"><img src="site/roadmap.png" width="838" alt="Roadmap as a drill core: v0.1 arrays, v0.2 science, v0.3 f32 and linear algebra, v0.4 automatic differentiation, v0.5 neural networks, later GPU."></a>
 
@@ -71,22 +73,21 @@ network reads it in your browser. It was [trained and runs in Blood](examples/di
   of extremes. Join arrays, take differences and running totals.
 - Compute variance, covariance and correlation that stay accurate when small
   differences sit on large values.
-- Draw repeatable random arrays and exchange `.npy` files with NumPy.
+- Draw repeatable random arrays and exchange `.npy` and `.npz` files with NumPy.
+- Read numeric tables, compute quantiles and histograms, and transform signals with `rfft`.
 - Use SIMD arithmetic, reuse dense outputs and reduce over signed axes.
   f64 sums use Neumaier compensation.
 - Pick rows by position or mask, and write into slices.
 - Solve equations, fit least squares and factor matrices.
 - Get exact gradients of any order with `Graph`, and check them with `check_gradient`.
-- Train networks with convolution, pooling, layer normalization, dropout, gradient descent and Adam.
+- Train networks with convolution, pooling, attention, layer and batch normalization, dropout, gradient descent and Adam.
 - Exchange weights with Python as safetensors files.
 - Multiply vectors, matrices and broadcast batches through Blood's BLAS
   service. Choose fast portable Blood or native Accelerate / OpenBLAS in the app.
 
-**Scope of v0.5** · Blood is pre-alpha. Hematite runs on the CPU, on one thread, in f32 and f64 only. There is no GPU support, and there are
-no batch normalization, recurrent or attention layers yet. For large matrix products on several threads, copy
-[one file](examples/threads.blood) into your program, or choose a native BLAS. Hematite checks shapes and values, accepts views and both element types, and
-returns typed errors. Some solvers come from [blood-numerics](https://github.com/gamenerds/blood-numerics), which it installs for you.
-That project also has packages for FFT, sorting, sparse matrices and other SciPy-style work.
+Hematite starts no threads. For parallel [matrix products](examples/threads.blood) or [reductions](examples/reductions.blood),
+copy the corresponding example into your program. A native BLAS can also run products on several threads.
+Some solvers come from [blood-numerics](https://github.com/gamenerds/blood-numerics), which it installs for you.
 
 ## Install
 
@@ -118,9 +119,9 @@ namespace examples
 pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
     provide { std.sys.Host, blas.Ref } {
         let x = hematite.Tensor.iota<f64>([3, 2])?
-        let means = x.view().reduce_axis(0, .Mean, .Keep)?
-        let centered = x.view().sub(means.view())?
-        let gram = centered.view().transpose()?.matmul(centered.view())?
+        let means = x.reduce_axis(0, .Mean, .Keep)?
+        let centered = x.sub(means.view())?
+        let gram = centered.transpose()?.matmul(centered.view())?
         assert gram.get([0, 1])? == 8.0
         std.sys.Stdio.write_out("Centered Gram matrix: ${gram.into_vec()}\n")?
     }
@@ -205,9 +206,6 @@ as `libopenblas-dev` on Debian and Ubuntu. See
 [the BLAS contract](docs/API.md#matrix-products) for limits and error handling.
 
 ## Try the checkout
-
-On `main`, the Gram matrix example uses `x.reduce_axis(0, .Mean, .Keep)?`
-and `x.sub(means.view())?`. The [API](docs/API.md) explains which calls borrow the tensor.
 
 From a clone with the compiler on PATH, run the following programs.
 The third requires the native libraries above.

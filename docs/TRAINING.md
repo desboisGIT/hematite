@@ -1,6 +1,6 @@
 # Train a network
 
-This guide needs Hematite v0.5.2 or newer and Blood 0.0.28 or newer. In a new project:
+This guide uses Blood 0.0.28 or newer. In a new project:
 
 ```sh
 blood new demo && cd demo
@@ -38,7 +38,7 @@ hematite.NamedTensor { name: "hidden", value: hematite.Tensor.he_normal<T>([inpu
 
 ```blood
 let values = hematite.Tensor.normal<f64>(shape, mut rng)?
-values.view().scale(size)?.view().convert<f64, T>()
+values.scale(size)?.convert<f64, T>()
 ```
 
 `he_normal` is for a layer followed by `relu`, and draws normal values of size sqrt(2 / inputs). `xavier_uniform` is for tanh or sigmoid.
@@ -92,7 +92,7 @@ for p in positions {
 }
 ```
 
-For rows of a tensor, use `x.view().take(0, positions)?` with `i64` positions. To see every row once in each round,
+For rows of a tensor, use `x.take(0, positions)?` with `i64` positions. To see every row once in each round,
 cut a random order into batches, as in [the cookbook](COOKBOOK.md#shuffled-batches). Keep some data out of training, here
 the last tenth of the text, to measure the model.
 
@@ -109,9 +109,7 @@ g.value(scores)?.to_tensor()
 
 ## Use batch normalization
 
-Not in v0.5.2: it needs [a commit from `main`](#try-a-change-that-is-not-released-yet).
-
-Batch normalization gives each column of a batch mean 0 and variance 1. When you predict, there may be no batch, so the program keeps a running mean
+Batch normalization subtracts the mean of each column and divides by the square root of its variance plus epsilon. When you predict, there may be no batch, so the program keeps a running mean
 and variance. They are tensors of your own, beside the weights. For a layer of 24 values:
 
 ```blood
@@ -150,8 +148,6 @@ let level = g.batch_norm_saved(g.matmul(g.input(x.view()), w[0])?, mean.view(), 
 - A batch of one row is refused. Leave out a last batch of one row.
 
 ## Use attention
-
-Not in v0.5.2: it needs [a commit from `main`](#try-a-change-that-is-not-released-yet).
 
 With attention, a model chooses what to read. Each query is compared with all keys, and gets a mean of the values in which the best keys count most.
 [The recall example](../examples/recall.blood) reads a list such as `K3 B7 X1` and answers a question such as `B`. `question` has shape
@@ -244,17 +240,17 @@ The order, names and bits stay the same. The state of the optimizer is not saved
 ## Draw a class from scores
 
 `argmax` always gives the likeliest class. To draw one by its chance, subtract the chances from a random number until it is
-below zero. `scores` is one row, such as `all.view().select(0, 0)?`.
+below zero. `scores` is one row, such as `all.select(0, 0)?`.
 
 ```blood
-let chances = scores.log_softmax()?.view().exp()
+let chances = scores.log_softmax()?.exp()
 let left = rng.unit()
 for i in 0..chances.len() {
     left -= chances.as_slice()[i].to_f64()
     if left < 0.0 { return i.to_i64() }
 }
 // Rounding can leave a tiny rest.
-chances.view().argmax()?.to_i64()
+chances.argmax()?.to_i64()
 ```
 
 `hematite.weighted_choice(chances.view(), 1, .Allow, mut rng)?` draws one in a single call.

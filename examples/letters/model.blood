@@ -28,7 +28,7 @@ pub fn batch(text: [i64], positions: [u64]) -> (Vec<i64>, Vec<i64>) {
 fn random<T: hematite.Element + Copy + std.Storable>(shape: [u64], size: f64, mut rng: std.rand.Rng) -> hematite.Tensor<T>
     fails { hematite.Error } {
     let values = hematite.Tensor.normal<f64>(shape, mut rng)?
-    values.view().scale(size)?.view().convert<f64, T>()
+    values.scale(size)?.convert<f64, T>()
 }
 
 /// Starting weights for a hidden layer of `width` values.
@@ -83,12 +83,12 @@ pub fn held_out(text: [i64]) -> Vec<u64> {
 
 /// Draw a class from one row of scores. Likely classes come up more often.
 pub fn draw(scores: hematite.View<f32>, mut rng: std.rand.Rng) -> i64 fails { hematite.Error } {
-    let chances = scores.log_softmax()?.view().exp()
+    let chances = scores.log_softmax()?.exp()
     let left = rng.unit()
     for i in 0..chances.len() {
         left -= chances.as_slice()[i].to_f64()
         if left < 0.0 { return i.to_i64() }
     }
     // Rounding can leave a tiny rest.
-    chances.view().argmax()?.to_i64()
+    chances.argmax()?.to_i64()
 }

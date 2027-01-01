@@ -1,18 +1,17 @@
 ---
 name: hematite
-description: "NumPy-style arrays for Blood (.blood) code, with automatic differentiation and neural network training. f32 and f64 tensors (ndarrays) from the Hematite package. Use when a Blood program needs machine learning, training a small or medium neural network on the CPU, layers, convolution, dropout, Adam, SGD, cross-entropy, autograd, gradients, safetensors, numerical computing, statistics, arrays, matrix multiplication, linear systems, least squares, SVD or eigenvalues, broadcasting, elementwise math, masks, argmax, row selection, means, variance, covariance or correlation, random arrays, .npy files, strided slices or a replacement for hand-written loops over floats. Not for GPU work, quantized model weights, or 2D/3D geometry."
+description: "NumPy-style arrays for Blood (.blood) code, with automatic differentiation and neural network training. f32 and f64 tensors (ndarrays) from the Hematite package. Use when a Blood program needs machine learning, training a small or medium neural network on the CPU, layers, convolution, dropout, Adam, SGD, cross-entropy, autograd, gradients, safetensors, numerical computing, statistics, arrays, matrix multiplication, linear systems, least squares, SVD or eigenvalues, broadcasting, elementwise math, masks, argmax, row selection, means, variance, covariance or correlation, random arrays, histograms, FFT, attention, batch normalization, CSV, .npz or .npy files, strided slices or a replacement for hand-written loops over floats. Not for GPU work, quantized model weights, or 2D/3D geometry."
 ---
 
 # Hematite
 
 CPU arrays of f32 or f64 for Blood, with gradients and neural network training. Tested on Blood 0.0.28 and 0.0.30. Keep the project's `toolchain` pin.
 
-On `main` only, call read methods directly on tensors, as in `x.cos().scale(-0.5)?.shift(0.5)?`
-or `a.add(b.view())?`. Keep the explicit views below for v0.5.2.
+Call methods directly on tensors, as in `x.cos().scale(-0.5)?.shift(0.5)?`.
+Pass other tensors as views, as in `a.add(b.view())?`. Keep the owner alive for any borrowed result.
 
-**Not in v0.5:** no GPU, f32 and f64 only. One thread, except for large matrix products if you copy
-[threads.blood](https://github.com/desboisGIT/hematite/blob/v0.5.2/examples/threads.blood) into your program. No batch normalization, recurrent or attention layers yet. No integer arrays, sort or
-matrix printing.
+CPU only. No integer tensors, sorting or recurrent layers. For parallel [products](https://github.com/desboisGIT/hematite/blob/v0.5.2/examples/threads.blood)
+or [reductions](https://github.com/desboisGIT/hematite/blob/main/examples/reductions.blood), copy the corresponding example.
 
 ## Add it to a project
 
@@ -32,7 +31,7 @@ namespace demo
 
 /// Predictions x * w + bias, for x of shape [rows, features] and w of shape [features].
 fn predict(x: hematite.View<f64>, w: hematite.View<f64>, bias: f64) -> hematite.Tensor<f64> needs { blas.Blas } fails { hematite.Error, blas.Error } {
-    x.matmul(w)?.view().shift(bias)?
+    x.matmul(w)?.shift(bias)?
 }
 
 pub fn main() fails { hematite.Error, blas.Error } {
@@ -103,6 +102,11 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
 | Convolution, with stride and padding | `g.conv2d(x, filters, 1, 1)?`, filters `[outputs, channels, rows, columns]` |
 | Pooling | `g.max_pool2d(x, 2)?`, `g.mean_pool2d(x, 2)?` |
 | Layer normalization over the last axis | `g.layer_norm(x)?`, then `mul` and `add` learned weights |
+| Attention, true means allowed | `g.attention(q, k, v)?` or `g.attention(q, k, v, .Some(hematite.Mask.causal(n)?))?` |
+| Batch normalization | Train with `let norm = g.batch_norm(x, [0])?`. Use `norm.value` and update running statistics from `norm.mean` and `norm.variance`. Predict with `g.batch_norm_saved(x, mean.view(), variance.view())?`. |
+| Contract nodes | `g.einsum("bqd,bkd->bqk", [q, k])?` |
+| Differentiate statistics | `g.variance(x)?`, `g.stddev(x)?`, `g.variance_axis(x, 0)?`, `g.stddev_axis(x, 0)?`. Constant groups have zero deviation and slope. Add epsilon before dividing. |
+| Differentiate sums and extremes | `g.cumsum(x)?`, `g.maximum(x, y)?`, `g.minimum(x, y)?` |
 | Dropout, in training steps only | `g.dropout(x, 0.1, mut rng)?` |
 | Mean cross-entropy of raw scores, one class (`i64`) per row | `g.cross_entropy(scores, classes)?` |
 | Log-probabilities | `g.log_softmax(x)?` |
@@ -114,7 +118,7 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
 - Draw starting weights with `Tensor.he_normal` for a layer before `relu`, or `Tensor.xavier_uniform` before tanh or sigmoid. Biases start at zero.
 - Graph operations take nodes, not views. `gradient` needs a `blas` provider, and the loss must hold one value.
 - To predict, build a graph, leave out dropout and read `g.value(scores)?`.
-- Views have `conv2d`, `max_pool2d`, `mean_pool2d`, `log_softmax` and `cross_entropy` too. There is no `softmax`: use `x.log_softmax()?.view().exp()`.
+- Tensors and views have `conv2d`, `max_pool2d`, `mean_pool2d`, `log_softmax` and `cross_entropy` too. There is no `softmax`: use `x.log_softmax()?.exp()`.
 - Test your own loss in f64 with `hematite.check_gradient(start.view(), |mut g, x| ...)?`. `error` should be below 1e-4.
 
 [Train a network](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/TRAINING.md) covers embeddings, random batches, saving and loading. The
@@ -125,7 +129,7 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
 | Code | Usual cause | Fix |
 |---|---|---|
 | `undeclared_dep` on `blas.Error` | Only Hematite was added | `blood pkg add blas` |
-| `dot_call` no method `.add` on `Tensor` | Arithmetic lives on views | `a.view().add(b.view())?` |
+| Expected `View`, got `Tensor` | Passing a tensor as the second array | `a.add(b.view())?` |
 | `invalid_operator` on `a + b` | There are no operators | Use `add`, `sub`, `mul`, `div` or `matmul` |
 | `service_wiring` needs `blas.Blas` | No BLAS provider in scope | Add `needs { blas.Blas }` to helpers and `provide { blas.Ref }` in `main` |
 | `unhandled_failure` on `blas.Error` | `matmul` has two error types | `fails { hematite.Error, blas.Error }` |
@@ -141,34 +145,60 @@ Use another package for broader SciPy-style routines
 
 ## Find the call
 
-`x`, `y`, `a`, `b` and `limit` are views. Results are new tensors unless noted.
+Here the arrays are tensors. Prefix types such as `Tensor` with `hematite.` in your package.
+If you already have a view, pass it as is. Use `let rng = std.rand.seeded(7)` for random calls.
 
 | Need | Call |
 |---|---|
 | Multiply by a plain number, or add one | `x.scale(0.5)?`, `x.shift(1.0)?`, also on `g` |
 | Math on every value | `x.sqrt()`, `x.exp()`, `x.log()`, `x.pow(2.0)`, `x.abs()`, `x.clip(0.0, 1.0)?` |
+| Hyperbolic and inverse trig functions | `x.tanh()`, `x.sinh()`, `x.cosh()`, `x.asin()`, `x.acos()`, `x.atan()`. Also on graphs, as in `g.tanh(x)?`. |
+| Round or get signs | `x.floor()`, `x.ceil()`, `x.round()` (ties to even), `x.sign()` |
+| Compare within tolerance | `a.allclose(b.view())?` |
+| Median and quantiles | `x.median()?`, `x.quantile(q)?`, `x.quantile_axis(0, q)?` for q from 0 to 1 |
+| Median and quantiles without NaN | `x.nan_median()?`, `x.nan_quantile(q)?`, `x.nan_quantile_axis(0, q)?` |
+| Skip NaN | `x.nan_sum()`, `x.nan_reduce(.Mean)?`, `x.nan_reduce_axis(0, .Max)?`, `x.nan_variance()?`, `x.nan_stddev_axis(0, 1)?` |
+| Product of values | `x.product()`, `x.product_axis(0)?` |
+| Parallel reduction | `x.block_count()`, `x.reduce_block(.Sum, i)?`, then `x.reduce_blocks(.Sum, blocks)?` in block order |
 | Column means that broadcast back | `x.reduce_axis(0, .Mean, .Keep)?` |
 | Spread per column, sample estimate | `x.stddev_axis(0, 1)?`, `x.variance_axis(0, 1)?` |
+| Standardize nonconstant columns | `x.sub(means.view())?.div(sd.view())?` with the means above and `let sd = x.stddev_axis(0, 1, .Keep)?` |
 | Column covariance or correlation | `x.covariance()?`, `x.correlation()?` |
 | Position of the largest value | `x.argmax()?` gives u64, `x.argmax_axis(1)?` gives `Indices` |
-| Condition, then choose | `x.compare(.Gt, limit)?.where(x, y)?` |
-| Find or replace bad values | `x.is_finite().all()`, `x.is_finite().where(x, y)?` |
+| Condition, then choose | `x.compare(.Gt, limit.view())?.where(x.view(), y.view())?`. Use `let limit = hematite.Tensor.scalar<f64>(0.0)` for zero |
+| Find or replace bad values | `x.is_finite().all()`, `x.is_finite().where(x.view(), y.view())?` |
 | Rows by position or by mask | `x.take(0, [2, 0])?`, `x.keep(0, mask)?` |
 | Matching values as one list | `x.select_where(mask)?` |
-| Write into part of tensor `t` | `t.assign([rows, columns], x)?`, `t.fill([rows], 0.0)?` with `Slice` values |
+| Mask or index size | `m.len()`, `indices.len()` |
+| Reduce a mask by column | `m.any_axis(0)?`, `m.all_axis(0)?`, `m.count_true_axis(0)?` |
+| Distinct values and counts | `x.unique()`, `x.unique_counts()` with `.values` and `.counts` |
+| Sets | `x.isin(y.view())` gives a mask, `x.intersect1d(y.view())`, `x.union1d(y.view())`, `x.setdiff1d(y.view())` |
+| Histogram | `x.histogram(20)?`, `x.histogram(20, .Some((0.0, 1.0)))?`, `x.histogram_edges([0.0, 1.0, 5.0])?`. Read `h.counts.as_slice()` and `h.edges.as_slice()`. |
+| Interpolate and filter | `x.interp(positions.view(), values.view())?`, `x.convolve(f.view(), .Same)?`, `x.correlate(f.view())?` |
+| Weighted mean | `x.average(w.view())?`, `x.average_axis(axis, w.view())?` |
+| Area under points | `x.trapezoid_axis(axis, step)?`, `x.trapezoid_axis_at(axis, positions.view())?` |
+| Spectrum of each row of n samples | `let z = x.rfft()?`, then `z.re.hypot(z.im.view())?` for magnitudes at `Tensor.rfftfreq<f64>(n, spacing)?` (n / 2 + 1 bins) |
+| Invert a real transform | `z.irfft(n)?` with the original length n |
+| Complex transforms | `hematite.Complex { re, im }.fft()?`, `z.ifft()?`, `Tensor.fftfreq<f64>(n, spacing)?` |
+| Write into part of tensor `t` | `t.assign([rows, columns], x.view())?`, `t.fill([rows], 0.0)?` with `Slice` values |
 | Change element type | `x.convert<f64, f32>()` |
-| Solve a x = b, or fit it | `a.solve(b)?`, `a.least_squares(b)?.x` |
-| Factor a matrix | `a.qr()?`, `a.svd()?`, `a.cholesky()?`, `a.eigen_symmetric()?` |
-| Update a tensor `t` in place, like `t += x` | `t.apply(.Add, x)?`, also `.Sub`, `.Mul` and `.Div` |
+| Solve a x = b, or fit it | `a.solve(b.view())?`, `a.least_squares(b.view())?.x` |
+| Contract arrays with BLAS | `hematite.einsum("bij,bjk->bik", [a.view(), b.view()])?` |
+| Factor a matrix or stack | `a.inverse()?`, `a.qr()?`, `a.svd()?`, `a.cholesky()?`, `a.eigen_symmetric()?` |
+| Update a tensor `t` in place, like `t += x` | `t.apply(.Add, x.view())?`, also `.Sub`, `.Mul` and `.Div` |
 | Gradient of a loss | See [training](#train-a-network) |
 | Join or stack tensors `a`, `b` | `hematite.concatenate([a.view(), b.view()], 0)?`, `hematite.stack([a.view(), b.view()], 0)?` |
 | Ranges and random values | `Tensor.arange<f64>(0, 10)?`, `Tensor.linspace<f64>(0.0, 1.0, 5)?`, `Tensor.normal<f32>([2, 3], mut rng)?` |
 | Starting weights of a layer, `[inputs, outputs]` | `Tensor.he_normal<f32>([784, 128], mut rng)?` before relu, `Tensor.xavier_uniform<f32>([784, 128], mut rng)?` before tanh or sigmoid |
+| Shuffle or pick rows | `x.take(0, hematite.permutation(rows, mut rng)?)?`, `hematite.choice(n, count, .Never, mut rng)?`, `hematite.weighted_choice(w.view(), count, .Allow, mut rng)?` |
+| Discrete draws in floating point | `Tensor.integers<f64>(shape, low, high, mut rng)?` (high excluded), `Tensor.poisson<f64>(shape, mean, mut rng)?`, `Tensor.binomial<f64>(shape, tries, chance, mut rng)?` |
+| Continuous draws | `Tensor.exponential<f64>(shape, scale, mut rng)?`, `Tensor.gamma<f64>(shape, alpha, scale, mut rng)?` |
+| Numeric CSV with one header row | `Tensor.from_text<f64>(text, ',', 1)?` gives a matrix. Use `x.to_text()?` to write it. |
+| NumPy archive bytes | `hematite.to_npz(arrays)?` takes named tensors as in training. Read with `hematite.npz_names(bytes)?`, `Tensor.from_npz<f64>(bytes, "x")?` or `hematite.from_npz<f64>(bytes)?`. |
 | NumPy file bytes | `Tensor.from_npy<f64>(bytes)?`, `x.to_npy()?` |
 
-Math methods return a `Tensor`, so chain through `.view()`:
-`x.abs().view().reduce(.Max)?`. Variance divides by n unless you pass
-`1`. Covariance divides by n - 1.
+`solve` also accepts stacks. Give each right-hand side a column axis for a batch of vectors.
+Variance divides by n by default. Pass `1` for n - 1. Covariance divides by n - 1.
 
 ## Choose a representation
 
@@ -176,9 +206,7 @@ Math methods return a `Tensor`, so chain through `.view()`:
   or borrow the buffer with `hematite.View.from_slice<f64>(shape, values)?`.
   Save the owner before creating a view. Shapes are u64. Signed axes
   and coordinates are i64. A scalar has shape `[]`.
-- Arithmetic and transforms are View methods. Use `a.view().mul(b.view())?`
-  for elementwise multiplication and `matmul` for contraction. Use
-  `reduce_axis(axis, .Mean, .Keep)?` for broadcastable means.
+- `t.reshape(shape)?` changes the tensor. Use `t.view().reshape(shape)?` for a borrowed view.
 - `Tensor.as_slice()` returns `[T]`, in row-major order. `View.as_slice()` returns `Option<[T]>`, because a view may not be contiguous.
 - A view owns metadata only. For independent values use `to_tensor()`.
   For reuse, prepare views outside the loop and pass a separate owner to
