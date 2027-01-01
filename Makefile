@@ -71,13 +71,13 @@ check-seeds:
 build:
 	mkdir -p build
 
-# The code in the README and the skill must be copies of the example files.
+# Keep the v0.5.2 spelling in the README and skill until v0.6. Check every other byte.
 .PHONY: check-snippets
 check-snippets: | build
 	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' README.md > build/readme.txt
-	cat examples/means.blood examples/main.blood examples/xor.blood | diff -u - build/readme.txt
+	cat examples/means.blood examples/main.blood examples/xor.blood | sed 's/x[.]reduce_axis/x.view().reduce_axis/; s/x[.]sub/x.view().sub/; s/centered[.]transpose/centered.view().transpose/' | diff -u - build/readme.txt
 	awk '/^```blood$$/{code=1; next} /^```$$/{code=0} code' skills/hematite/SKILL.md > build/skill.txt
-	cat examples/predict.blood examples/xor.blood | sed 's/^namespace examples[.].*/namespace demo/' | diff -u - build/skill.txt
+	cat examples/predict.blood examples/xor.blood | sed 's/^namespace examples[.].*/namespace demo/; s/?[.]shift/?.view().shift/' | diff -u - build/skill.txt
 
 examples: check-snippets | build
 	blood build --frozen examples.predict.main -o build/predict
