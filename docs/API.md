@@ -929,7 +929,7 @@ reach a shared node in a different order than before, so rounding can differ. Ne
 number, one order can overflow to infinity where another does not.
 
 `solve(a, b)` and `cholesky(a)` accept one matrix, not a stack, and return the same errors as the array methods, including
-`NotFinite`, `Singular` and `NotPositiveDefinite`. Neither gradient forms an inverse.
+`NotFinite`, `Singular`, `NotConverged` and `NotPositiveDefinite`. Neither gradient forms an inverse.
 
 ```blood
 let l = g.cholesky(covariance)?
@@ -1167,8 +1167,11 @@ Signs of vectors are not normalized and can differ from NumPy. Work happens in f
 and f32 results are rounded once. Input with NaN or infinity is refused.
 `cholesky` and `eigen_symmetric` read the lower triangle only, so nothing above the diagonal, NaN and
 infinity included, affects them.
-`Singular` means an exact zero pivot. Very large and very small matrices are scaled inside where that helps, and this never makes a pivot zero. A nearly singular matrix returns a result with a
+`Singular` means an exact zero pivot. Very small matrices are scaled inside, and this never makes a pivot zero. A nearly singular matrix returns a result with a
 large error, so look at the singular values when that matters.
+When elimination overflows in `solve`, `inverse` or `determinant`, its rows and columns are scaled and it runs again. So an overflow never gives an ordinary but wrong number.
+`NotConverged` means that this second try failed too. It can happen when a value below about 1e-290 stands in a row and a column that both hold values near 1e308.
+Values below about 1e-292 are stored with fewer digits once they become smaller than 2.2e-308 on the way. Results that depend on them have a larger error.
 Empty matrices are valid.
 
 ### Stacks of matrices
@@ -1218,7 +1221,7 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.MaskShape` | A mask whose shape differs from the view it selects from |
 | `.NotSquare`, `.RightSide` | A matrix that must be square, or a right-hand side with the wrong number of rows |
 | `.NotFinite` | NaN or infinity given to a solver, to `histogram` without a range, among the weights of `weighted_choice`, in the input or loss of `check_gradient`, or in a gradient given to an optimizer |
-| `.Singular`, `.NotPositiveDefinite`, `.NotConverged` | No unique solution, an unsuitable Cholesky input, or an iteration that did not settle |
+| `.Singular`, `.NotPositiveDefinite`, `.NotConverged` | No unique solution, an unsuitable Cholesky input, or an iteration that did not settle. `NotConverged` also comes from `solve`, `inverse` and `determinant` when a matrix holds sizes too far apart. |
 | `.UnknownNode`, `.NotOneValue` | A node that the graph does not have, or a loss that holds more or less than one value |
 | `.EmptyInput`, `.JoinShape` | Joining no arrays, an empty input of `convolve` or `correlate`, no known points for `interp`, or checking a gradient at an empty input, or joining arrays whose other axes differ; also picks from nothing, or a Fourier transform of no values |
 | `.NotSingleton` | Squeezing an axis whose size is not one |

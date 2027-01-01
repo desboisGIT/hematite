@@ -3570,3 +3570,57 @@ One more pass of the survey on `787811e`, without `shift`. The table gives the l
 | compare, where | 23.4, 15.0 | #36 |
 | abs, sqrt, clip | 16.4, 8.0, 3.9 | #39 |
 | std of rows, sum of rows | 7.6, 6.5 | #42 |
+
+## 2027-01-01 · Elimination that overflows
+
+A second review found four failures with values near the largest f64. The first one was new in the entry about equations near the limits of f64.
+
+- **`solve` and `inverse` gave a wrong number without an error.** The matrix [h, h, 0; -h, h, 0; 0, 0, 1e-200] with h = 1.2e308 and the right side (h, h, 0) gave (1, 0, 0). The answer is
+  (0, 1, 0). Scaling was skipped because of 1e-200. A pivot became infinite, and dividing by it gave 0. That entry says the call then does what NumPy does. This was wrong: NumPy gives NaN here.
+- **`least_squares` gave zeros and rank 0** for the same matrix with h = 1.5e308, because its largest singular value is out of range.
+- **One very small number in a right side** brought the old overflow back.
+- **`determinant` gave infinity** where the result is 2e216. The pivots were kept in range, but elimination was not.
+
+### Decisions
+
+- **Look at the result and not at the input.** An overflow in elimination always leaves an infinity or NaN in the factors. An overflow after that always leaves one in the answer.
+  When the largest value makes an overflow possible, we look at the factors. If one is not finite, all become NaN, and so does every answer from them. One look at the answers then finds both kinds.
+  Only these answers are computed again. This replaces the limit of 1e-150 and the division by 2^64 in `solve` and `inverse`.
+- **The second try divides rows and columns by powers of two**, so that each has the same largest value. This value is 2^(1020 - n), because elimination can double it with every column. It is
+  that high so that small values keep their digits. Right sides are solved one by one, in groups of similar size, and the answers are added.
+- **An error instead of a guess.** If a value would lose digits in the second try, or if that overflows too, the call fails with `NotConverged`. A new error would be clearer, but would break programs
+  that list all errors.
+- **From 65 rows on, an overflow is possible from smaller values too.** The check uses the number of rows. A matrix of 100 rows and values of 2^925 gave zeros before.
+- **`least_squares` always divides values from 1e289 on by 2^64.** It has no pivots that could become zero. It tries once more with a smaller right side when the answer is not finite.
+- **Each column of a right side has its own power** when one is too large for the common one. A column near 1e308 took digits from a column near 1e-311.
+
+### Tests
+
+- `src/range_tests.blood` has the four failures inside matrices of 3 to 40 rows, also with rows and columns exchanged, in stacks, with one and with four right sides, and once through the gradient of `solve`.
+- `validation/linear.py` makes 1,500 systems of 1 to 6 rows with values of very mixed sizes. It puts each finite answer into the system in exact fractions. An infinity or NaN needs an exact answer
+  that is out of range, or so close that rounding decides. The largest error in 15 seeds is 1.2 units, with a limit of 10. About 70 of the 4,500 calls of `solve`, `inverse` and `determinant` are refused with `NotConverged`.
+- This check also found the lost digits between columns, which the review had not seen.
+- 260 inputs below 1e289, from 1 to 100 rows and with stacks, gave the same bytes as before in all functions of the file.
+- We planted twelve faults. Four passed at first: column powers in `determinant`, the number of rows in the check, the second try of `least_squares`, and right sides of a stack. Each has a test now.
+
+### Times
+
+Medians of five runs on an Apple M4, old and new program in turn, in microseconds.
+
+| | Before | After |
+|---|---:|---:|
+| `solve`, 3 rows | 0.176 | 0.180 |
+| `solve`, 32 rows | 3.95 | 3.79 |
+| `solve`, 256 rows | 388 | 379 |
+| `solve`, 1000 systems of 3 rows | 93.6 | 83.9 |
+| `inverse`, 1000 matrices of 3 rows | 89.0 | 82.1 |
+| `determinant`, 3, 32 and 256 rows | 0.077, 2.97, 360 | 0.081, 3.12, 367 |
+
+The first version took 8% longer for stacks of `inverse` and 11% longer for `determinant`. Reading several values at once in both checks removed most of it. `determinant` still takes 2 to 5% longer,
+because it did not look at the sizes before. An answer that needs the second try takes several times as long.
+
+### What stays wrong
+
+- Without an overflow, a badly scaled matrix can still give small parts of an answer with a large error. NumPy does the same.
+- Very small values can lose digits in elimination. With u = 5e-324, a block [3u, u; u, 3u] beside two values of 1e300 gives a determinant that is 12% too large. NumPy gives the same.
+- Some matrices are refused although the small value would hardly change the answer.

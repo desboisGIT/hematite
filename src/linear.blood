@@ -106,7 +106,7 @@ priv fn keep_columns(mut out: Vec<f64>, rows: [f64], count: u64, size: u64, time
 
 /// Solve a x = b for a square matrix or a stack of them. `b` is one vector for every matrix when it has one axis. Otherwise it
 /// holds matrices of columns, and the leading axes of `a` and `b` broadcast. Fails with `Singular` when a matrix has an exact zero pivot.
-/// A nearly singular matrix gives a result with a large error, as in NumPy.
+/// A nearly singular matrix gives a result with a large error, as in NumPy. `NotConverged` means that elimination overflowed, and scaling could not help.
 pub fn View.solve<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
     check_square(a)?
     let n = a.shape()[a.rank() - 1]
@@ -114,7 +114,7 @@ pub fn View.solve<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> T
     if a.rank() == 2 && axis == 0 {
         let x = widened(b)
         let first = [0u64]
-        if n != 0 { solve_all(a, 1, mut x, first[0..if x.is_empty() { 0 } else { 1 }])? }
+        if n != 0 { solve_all(a, 1, b, mut x, first[0..if x.is_empty() { 0 } else { 1 }])? }
         return rounded(b.shape(), x)?
     }
     let lead = a.shape()[0..a.rank() - 2]
@@ -125,16 +125,17 @@ pub fn View.solve<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> T
     let steps = expand_steps(lead, Axes.view_of(dense(lead, count).steps), shape)?
     let stack = shape.clone()
     for d in b.shape()[axis..] { shape.push(d) }
-    let x = widened(b.broadcast_to(shape)?)
+    let wide = b.broadcast_to(shape)?
+    let x = widened(wide)
     if sides != 0 && n != 0 {
         let owners = Vec.from_fn(if x.is_empty() { 0 } else { sides }, |i| offset_at(0, stack, Axes.view_of(steps), i).to_u64())
-        solve_all(a, count, mut x, owners)?
+        solve_all(a, count, wide, mut x, owners)?
     }
     rounded(shape, x)?
 }
 
-// Solve for the right sides in x, each with its matrix in `owners`. Without columns there are none, but a singular matrix is still refused.
-priv fn solve_all<T: Element + Copy + std.Storable>(a: View<T>, count: u64, mut x: Vec<f64>, owners: [u64]) fails { Error } {
+// Solve for the right sides in x, a copy of b, each with its matrix in `owners`. Without columns there are none, but a singular matrix is still refused.
+priv fn solve_all<T: Element + Copy + std.Storable>(a: View<T>, count: u64, b: View<T>, mut x: Vec<f64>, owners: [u64]) fails { Error } {
     let n = a.shape()[a.rank() - 1]
     let columns = if owners.is_empty() { 0 } else { x.len() / (owners.len() * n) }
     if n < LU_FROM {
@@ -142,6 +143,22 @@ priv fn solve_all<T: Element + Copy + std.Storable>(a: View<T>, count: u64, mut 
         solve_stack(mut data, n, mut x, columns, owners) catch { e => fail refusal(e) }
     } else {
         solve_large_stack(count, |k| one_matrix(a, k), n, mut x, columns, owners) catch { e => fail refusal(e) }
+    }
+    if !all_finite(x) { finish_overflow(a, n, widened(b), mut x, columns, owners)? }
+}
+
+// Every overflow on the way leaves an infinity or NaN in x. Find those answers again with `solve_apart`. `sides` holds the right sides of all
+// answers, or one for all of them. Without `owners`, answer i belongs to matrix i.
+priv fn finish_overflow<T: Element + Copy + std.Storable>(a: View<T>, n: u64, sides: [f64], mut x: Vec<f64>, columns: u64, owners: [u64]) fails { Error } {
+    let size = n * columns
+    let shared = sides.len() != x.len()
+    for i in 0..x.len() / size {
+        let part = x.slice_mut(i * size, (i + 1) * size)
+        if all_finite(part) { continue }
+        let owner = if owners.is_empty() { i } else { owners[i] }
+        let at = if shared { 0 } else { i * size }
+        let y = solve_apart(one_matrix(a, owner), sides[at..at + size], n, columns) catch { e => fail refusal(e) }
+        let _ = std.slice.copy_from(mut part, y)
     }
 }
 
@@ -161,11 +178,13 @@ pub fn View.inverse<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> f
     let n = a.shape()[a.rank() - 1]
     if n < LU_FROM {
         let x = if a.is_empty() { [] } else { invert_stack(mut widened(a), n) catch { e => fail refusal(e) } }
+        if !all_finite(x) { finish_overflow(a, n, linalg.identity(n), mut x, n, [])? }
         return rounded(a.shape(), x)?
     }
     let count = a.len() / (n * n)
     let x: Vec<f64> = []
     for i in 0..count { keep_result(mut x, invert_large(one_matrix(a, i), n) catch { e => fail refusal(e) }, count) }
+    if !all_finite(x) { finish_overflow(a, n, linalg.identity(n), mut x, n, [])? }
     rounded(a.shape(), x)?
 }
 
@@ -173,7 +192,7 @@ pub fn View.inverse<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> f
 pub fn View.determinant<T: Element + Copy + std.Storable>(a: View<T>) -> T fails { Error } {
     only_matrix(a)?
     check_square(a)?
-    Element.narrow<T>(factor_determinant(widened(a), a.shape()[0]))
+    Element.narrow<T>(factor_determinant(widened(a), a.shape()[0]) catch { e => fail refusal(e) })
 }
 
 /// Lower triangular L with a = L Lᵀ, for one matrix or each matrix in a stack. Reads the lower triangle of `a` only.

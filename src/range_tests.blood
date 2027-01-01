@@ -118,3 +118,166 @@ test "scaling back rounds once" {
     stretch(mut y, -75)
     assert y[0] == two(-1074.0)
 }
+
+// A block [h, h; -h, h] and other values on the diagonal. Row i goes to place i * 7 + 2, and column j to j * 11 + 1, both modulo n.
+priv fn tilted(n: u64, h: f64, last: f64, moved_: bool) -> Tensor<f64> fails { Error } {
+    let a = Tensor.zeros<f64>([n, n])?
+    for i in 0..n { for j in 0..n {
+        let v = if i < 2 && j < 2 { if i == 1 && j == 0 { -h } else { h } } else if i != j { 0.0 } else if i == n - 1 { last } else { 1.0 }
+        let (p, q) = if moved_ { ((i * 7 + 2) % n, (j * 11 + 1) % n) } else { (i, j) }
+        a.set([p.to_i64(), q.to_i64()], v)?
+    } }
+    a
+}
+
+// The places of `tilted` for a right side or an answer.
+priv fn placed(x: View<f64>, times: u64, plus: u64, moved_: bool) -> Tensor<f64> fails { Error } {
+    let out = x.to_tensor()
+    let n = x.shape()[0]
+    let cols = x.len() / n
+    for i in 0..n { for c in 0..cols { out.data[(if moved_ { (i * times + plus) % n } else { i }) * cols + c] = x.to_tensor().data[i * cols + c] } }
+    out
+}
+
+test "elimination that overflows beside very small values gives the right answer" {
+    for n in [3u64, 4, 5, 8, 9, 15, 16, 17, 20, 33, 40] {
+        for turned in [false, true] {
+            if turned && (n % 7 == 0 || n % 11 == 0) { continue }
+            for h in [1.2e308f64, 1.5e308] { for last in [1.0f64, 1.0e-200, two(-1000.0)] {
+                let a = tilted(n, h, last, turned)?
+                // The answers are (0, 1), (1, 0), (-1, 1) / 2 and zero, and the last place has its own.
+                let b = Tensor.zeros<f64>([n, 4])?
+                let exact = Tensor.zeros<f64>([n, 4])?
+                for (i, c, side) in [(0i64, 0i64, h), (1, 0, h), (0, 1, h), (1, 1, -h), (1, 2, h), (-1, 1, last), (-1, 3, last * 3.0)] { b.set([i, c], side)? }
+                for (i, c, x) in [(1i64, 0i64, 1.0f64), (0, 1, 1.0), (0, 2, -0.5), (1, 2, 0.5), (-1, 1, 1.0), (-1, 3, 3.0)] { exact.set([i, c], x)? }
+                let side = placed(b.view(), 7, 2, turned)?
+                let want = placed(exact.view(), 11, 1, turned)?
+                assert gap(a.view().solve(side.view())?.view(), want.view())? < 1.0e-15
+                assert gap(a.view().solve(side.view().select(1, 1)?)?.view(), want.view().select(1, 1)?)? < 1.0e-15
+                // Of the inverse, the values in the block are 1 / 2 h. They are subnormal.
+                let i = a.view().inverse()?
+                let back = times(a.view(), i.view())?
+                assert gap(back.view(), Tensor.eye<f64>(n)?.view())? < 1.0e-13
+                // Least squares counts the last value as zero when it is small.
+                let f = a.view().least_squares(side.view().slice(1, Slice { stop: .Some(1) })?)?
+                assert gap(f.x.view(), want.view().slice(1, Slice { stop: .Some(1) })?)? < 1.0e-14
+                assert f.rank == 2
+                // A stack, with an easy matrix before it.
+                let stack = Tensor.zeros<f64>([2, n, n])?
+                for k in 0..n * n {
+                    stack.data[k] = if k % (n + 1) == 0 { 2.0 } else { 0.0 }
+                    stack.data[n * n + k] = a.as_slice()[k]
+                }
+                check_systems(stack.view(), side.view())?
+                let sides = Tensor.ones<f64>([2, n, 4])?
+                for k in 0..4 * n { sides.data[4 * n + k] = side.as_slice()[k] }
+                check_systems(stack.view(), sides.view())?
+                check_systems(stack.view(), side.view().select(1, 0)?)?
+                same_part(stack.view().inverse()?.view(), 1, i.view())
+            } }
+        }
+    }
+}
+
+test "small numbers in a right side beside very large ones are kept" {
+    for n in SIZES {
+        if n == 2 { continue }
+        for last in [1.0e-200f64, two(-1040.0)] {
+            let a = tilted(n, 1.0, 1.0, false)?
+            let b = column(n, [1.5e308, 1.5e308])?
+            b.set([-1], last)?
+            let exact = column(n, [0.0, 1.5e308])?
+            exact.set([-1], last)?
+            same_bits(a.view().solve(b.view())?.view(), exact.view())
+            let x = a.view().least_squares(b.view())?.x
+            assert gap(x.view().scale(1.0e-308)?.view(), exact.view().scale(1.0e-308)?.view())? < 1.0e-14
+        }
+    }
+}
+
+test "a determinant in range survives elimination that overflows" {
+    for n in [6u64, 15, 16, 17, 40] {
+        for turned in [false, true] {
+            let a = tilted(n, two(1023.0), two(-1000.0), turned)?
+            // The places of a value of `tilted`.
+            let (p, q) = if turned { ((2 * 7 + 2) % n, (2 * 11 + 1) % n) } else { (2u64, 2u64) }
+            a.set([p.to_i64(), q.to_i64()], two(-1040.0))?
+            assert a.view().determinant()?.abs() == two(7.0)
+            // The first column alone is smaller.
+            let c = a.view().to_tensor()
+            let first = if turned { 1u64 } else { 0u64 }
+            for i in 0..n { c.data[i * n + first] *= two(-30.0) }
+            assert c.view().determinant()?.abs() == two(-23.0)
+            a.set([p.to_i64(), q.to_i64()], two(-10.0))?
+            assert a.view().determinant()?.abs() == std.f64.INFINITY
+            a.set([p.to_i64(), q.to_i64()], 0.0)?
+            assert a.view().determinant()? == 0.0
+        }
+    }
+}
+
+test "a matrix that cannot be scaled without losing digits is refused" {
+    // Elimination overflows, and the determinant is about h² t, which needs the small value between large ones.
+    let (h, t) = (1.5e308f64, 1.0e-320f64)
+    let a = Tensor.from_vec<f64>([3, 3], [h, h, t, -h, h, h, h, 0.0, h])?
+    let b = column(3, [h])?
+    assert (try a.view().solve(b.view())) is .Err(.NotConverged)
+}
+
+test "overflow in a graph gives the right gradient of solve" {
+    let (h, last) = (1.2e308f64, 1.0e-200f64)
+    let g = Graph.new<f64>()
+    let a = g.input(tilted(3, h, last, false)?.view())
+    let b = g.input(column(3, [h, h])?.view())
+    let x = g.solve(a, b)?
+    let slopes = provide { Portable } { g.gradient(g.sum(x)?, [b])? }
+    // The sum of each column of the inverse: 1 / h, 0 and 1 / last.
+    let y = g.value(slopes[0])?.to_tensor()
+    assert y.as_slice()[1] == 0.0 && (y.as_slice()[0] * h - 1.0).abs() < 1.0e-14 && y.as_slice()[2] == 1.0 / last
+}
+
+test "a large column costs no digits in another column" {
+    for n in SIZES {
+        for power in [-900.0f64, 1.0, 1020.0] {
+            let a = Tensor.eye<f64>(n)?.view().scale(two(power))?
+            let b = Tensor.zeros<f64>([n, 2])?
+            b.set([1, 0], two(1023.0))?
+            b.set([1, 1], 12345.0 * two(-1074.0))?
+            let one = b.view().select(1, 1)?
+            same_bits(a.view().solve(b.view())?.view().select(1, 1)?, a.view().solve(one)?.view())
+            same_bits(a.view().least_squares(b.view())?.x.view().select(1, 1)?, a.view().least_squares(one)?.x.view())
+        }
+    }
+}
+
+test "values that double with every column may overflow from any size" {
+    // Ones on the diagonal and in the last column, and -1 below. The last pivot is 2^(n - 1) times the largest value.
+    for n in [70u64, 100] {
+        let h = two(1020.0 - n.to_f64() + 5.0)
+        let a = Tensor.zeros<f64>([n, n])?
+        for i in 0..n { for j in 0..n { a.data[i * n + j] = if i == j || j == n - 1 { h } else if j < i { -h } else { 0.0 } } }
+        let exact = Tensor.zeros<f64>([n])?
+        exact.set([-1], 1.0)?
+        assert gap(a.view().solve(Tensor.full<f64>([n], h)?.view())?.view(), exact.view())? == 0.0
+        let b = Tensor.zeros<f64>([n])?
+        b.set([-1], h)?
+        let last = two(1.0 - n.to_f64())
+        for i in 0..n - 1 { exact.data[i] = -last * two(i.to_f64()) }
+        exact.data[n - 1] = last
+        assert gap(a.view().solve(b.view())?.view(), exact.view())? == 0.0
+    }
+}
+
+test "least squares reaches answers near the largest f64" {
+    for n in SIZES {
+        if n == 2 { continue }
+        // The length of this answer is out of range. Without cutting, because the block is much smaller than the other values.
+        let t = two(-70.0)
+        let a = diagonal(n, [2.0 * t, 2.0 * t])?
+        a.set([0, 1], t)?
+        a.set([1, 0], t)?
+        let b = column(n, [4.5 * t * 1.0e308, 4.5 * t * 1.0e308])?
+        let x = a.view().least_squares(b.view(), .Some(0.0))?.x
+        assert gap(x.view().scale(1.0e-308)?.view(), column(n, [1.5, 1.5])?.view())? < 1.0e-13
+    }
+}

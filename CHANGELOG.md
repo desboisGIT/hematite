@@ -17,6 +17,8 @@
 - `pow(2.0)`, `pow(1.0)` and `pow(-1.0)` compute `x * x`, a copy and `1 / x` directly. By [@tedin7](https://github.com/tedin7).
 - Fixed: `solve`, `inverse`, `least_squares` and `determinant` with values near the limits of f64. Some gave infinity although the answer is an ordinary number,
   and some matrices with very large and very small values were called `Singular`. Other results keep their bits, and the speed is the same.
+- Fixed: a matrix with values near 1e308 beside very small ones could give a wrong number without an error in `solve` and `inverse`, zeros in `least_squares`, and infinity in
+  `determinant`. These calls now give the right answer, or `NotConverged` when the sizes are too far apart.
 - Developed and tested on Blood 0.0.30.
 - New: `Graph.attention`, scaled dot-product attention with an optional mask, for any number of heads, and `Mask.causal` for texts. A query that may attend to
   nothing gives zeros. [The guide](docs/TRAINING.md#use-attention) shows several heads, and [an example](examples/recall.blood) shows what attention changes.

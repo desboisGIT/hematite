@@ -414,11 +414,11 @@ priv fn invert_lower(mut y: [f64], t: [f64], n: u64, from: u64, to: u64, mut w: 
     invert_lower(mut y, t, n, mid, to, mut w)
 }
 
-// The product of the pivots, with a minus for each exchange. Powers of two are kept apart, so that only the result can leave the range of f64.
+// The product of the pivots times 2^scale, with a minus for each exchange. Powers of two are kept apart, so that only the result can leave the range of f64.
 @overflow(wrap)
-priv fn pivot_product(lu: [f64], n: u64, swaps: [u64]) -> f64 {
+priv fn pivot_product(lu: [f64], n: u64, swaps: [u64], scale: i64) -> f64 {
     let out = 1.0f64
-    let power: i64 = 0
+    let power = scale
     for i in 0..n {
         let pivot = lu[i * n + i]
         out = without_power(out * without_power(if swaps[i] != i { -pivot } else { pivot }, mut power), mut power)
@@ -471,9 +471,23 @@ priv fn cholesky_upper(mut x: [f64], n: u64, from: u64, to: u64, mut w: Panels) 
     cholesky_upper(mut x, n, mid, to, mut w)?
 }
 
+// The values are finite.
+@overflow(wrap)
 priv fn top_size(x: [f64]) -> f64 {
+    let a = all4(0.0)
+    let b = a
+    let i: u64 = 0
+    while i + 8 <= x.len() {
+        a = std.simd.f64x4.max(a, std.simd.f64x4.abs(read4(x, i)))
+        b = std.simd.f64x4.max(b, std.simd.f64x4.abs(read4(x, i + 4)))
+        i += 8
+    }
     let top = 0.0f64
-    for v in x { top = std.f64.max(top, v.abs()) }
+    for v in std.simd.f64x4.max(a, b).to_array() { if v > top { top = v } }
+    while i < x.len() {
+        if x[i].abs() > top { top = x[i].abs() }
+        i += 1
+    }
     top
 }
 
@@ -486,33 +500,176 @@ priv fn into_range(mut x: [f64]) -> i64 {
     k
 }
 
-// The same for the matrix of equations, whose values are never multiplied with each other. It needs this only near the ends of f64:
-// very small values lose digits, and sums of very large ones overflow.
-priv fn with_room(mut x: [f64]) -> i64 {
+// The same for the matrix of equations, whose values are never multiplied with each other. Only very small ones need it, because they
+// lose digits. The second result says whether elimination could overflow.
+priv fn with_room(mut x: [f64], n: u64) -> (i64, bool) {
     let top = top_size(x)
-    if top > 1.0e-10 { less_large(mut x, top) } else { into_range(mut x) }
+    if top > 1.0e-10 { return (0, may_overflow(top, n)) }
+    (into_range(mut x), may_overflow(1.0, n))
 }
 
-// The same for the right sides, after the matrix was divided by 2^scale. The answer is the new one times 2^k.
-// Small right sides grow by as much as the matrix did, because more could make the answer overflow before it is scaled back.
-priv fn side_with_room(mut b: [f64], scale: i64) -> i64 {
-    let top = top_size(b)
-    if scale < 0 && top.log2() - scale.to_f64() < 960.0 {
+// The same for the right sides, after the matrix was divided by 2^scale. The answer in column c is the new one times 2^k for result c, or
+// times 1 without results. Small right sides grow by as much as the matrix did, because more could make the answer overflow before it is
+// scaled back. When some are too large for that, each column has its own power.
+priv fn sides_with_room(mut b: [f64], cols: u64, scale: i64) -> Vec<i64> {
+    if scale == 0 { return [] }
+    if scale < 0 && top_size(b).log2() - scale.to_f64() < 960.0 {
         stretch(mut b, -scale)
-        return 0
+        return []
     }
-    less_large(mut b, top) - scale
+    let powers = Vec.filled(cols, -scale)
+    if scale > 0 || cols == 1 { return powers }
+    for c in 0..cols {
+        let column = column_of(b, cols, c)
+        if top_size(column).log2() - scale.to_f64() < 960.0 {
+            stretch(mut column, -scale)
+            put_column(mut b, cols, c, column)
+            powers[c] = 0
+        }
+    }
+    powers
+}
+
+priv fn stretch_sides(mut x: [f64], cols: u64, powers: [i64]) {
+    for c in 0..powers.len() {
+        if powers[c] == 0 { continue }
+        let column = column_of(x, cols, c)
+        stretch(mut column, powers[c])
+        put_column(mut x, cols, c, column)
+    }
+}
+
+priv fn column_of(x: [f64], cols: u64, c: u64) -> Vec<f64> { Vec.from_fn(x.len() / cols, |i| x[i * cols + c]) }
+priv fn put_column(mut x: [f64], cols: u64, c: u64, column: [f64]) { for i in 0..column.len() { x[i * cols + c] = column[i] } }
+
+// Divide by 2^64 when sums could overflow. Values below about 1e-289 lose digits, but beside such large ones they change no result of least squares.
+priv fn less_large(mut x: [f64]) -> i64 {
+    if top_size(x) < LARGE { return 0 }
+    stretch(mut x, -64)
+    64
 }
 
 // From here on, sums could overflow.
 priv const LARGE: f64 = 1.0e289
 
-// Divide by 2^64 when sums could overflow. Not when some values are very small, because a pivot could become zero or its inverse infinite.
-priv fn less_large(mut x: [f64], top: f64) -> i64 {
-    if top < LARGE { return 0 }
-    for v in x { if v != 0.0 && v.abs() < 1.0e-150 { return 0 } }
-    stretch(mut x, -64)
-    64
+// Elimination at most doubles the largest value with each column.
+@inline(always)
+priv fn may_overflow(top: f64, n: u64) -> bool { top >= LARGE || (n > 64 && top.log2() + n.to_f64() > 1020.0) }
+
+@overflow(wrap)
+priv fn all_finite(x: [f64]) -> bool {
+    // Zero times a number is zero, and NaN for anything else.
+    let zero = all4(0.0)
+    let a = zero
+    let b = zero
+    let c = zero
+    let d = zero
+    let i: u64 = 0
+    while i + 16 <= x.len() {
+        a = fused4(read4(x, i), zero, a)
+        b = fused4(read4(x, i + 4), zero, b)
+        c = fused4(read4(x, i + 8), zero, c)
+        d = fused4(read4(x, i + 12), zero, d)
+        i += 16
+    }
+    for v in (a + b + (c + d)).to_array() { if v != 0.0 { return false } }
+    while i < x.len() {
+        if !x[i].is_finite() { return false }
+        i += 1
+    }
+    true
+}
+
+// An infinite pivot would give an ordinary but wrong answer. Factors that overflowed become NaN, and so does every answer from them.
+// `solve_apart` then finds the answer in another way. True when the matrix is singular.
+priv fn spoil_overflow(mut lu: [f64], singular: bool, risky: bool) -> bool {
+    if !risky || all_finite(lu) { return singular }
+    std.slice.fill(mut lu, std.f64.NAN)
+    false
+}
+
+// The power of two in a number that is not zero.
+priv fn exponent(x: f64) -> i64 {
+    let e = (x.to_bits() >> 52 & 2047).to_i64()
+    if e == 0 { exponent(x * 18014398509481984.0) - 54 } else { e - 1023 }
+}
+
+// x 2^k for any k, rounded once.
+priv fn moved(x: f64, k: i64) -> f64 {
+    if x == 0.0 || !x.is_finite() { return x }
+    let e = exponent(x)
+    let full = if e < -1022 { x * 18014398509481984.0 } else { x }
+    let one = std.f64.from_bits((full.to_bits() & 0x800f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000)
+    let m = e + k
+    if m > 1023 { return one * std.f64.INFINITY }
+    if m >= -1022 { return one * std.f64.pow(2.0, m.to_f64()) }
+    one * 1.1102230246251565e-16 * std.f64.pow(2.0, std.num.max(m + 53, -1074i64).to_f64())
+}
+
+// The factors of a matrix whose rows and columns were divided by powers of two, so that all have about the same largest value, 2^top.
+// This is for matrices whose elimination overflowed.
+priv struct Even {
+    f: Lu
+    rows: Vec<i64>
+    columns: Vec<i64>
+    top: i64
+}
+
+// Fails with NotConverged when a value would lose digits, or when this is not enough.
+@overflow(wrap)
+priv fn even_lu(move a: Vec<f64>, n: u64) -> Even fails { linalg.Error } {
+    let none = -10000i64
+    let rows = Vec.filled(n, none)
+    let columns = Vec.filled(n, none)
+    for i in 0..n {
+        for v in a[i * n..(i + 1) * n] { if v != 0.0 { rows[i] = std.num.max(rows[i], exponent(v)) } }
+        for j in 0..n {
+            let v = a[i * n + j]
+            if v != 0.0 { columns[j] = std.num.max(columns[j], exponent(v) - rows[i]) }
+        }
+    }
+    // As high as elimination allows, so that small values keep their digits.
+    let top = std.num.max(1020 - n.to_i64(), 0i64)
+    for i in 0..n {
+        for j in 0..n {
+            let v = a[i * n + j]
+            if v == 0.0 { continue }
+            let k = top - rows[i] - columns[j]
+            if exponent(v) + k < -1022 { fail .NotConverged }
+            a[i * n + j] = moved(v, k)
+        }
+    }
+    let f = Lu.new(move a, n)
+    if !all_finite(f.lu) { fail .NotConverged }
+    Even { f, rows, columns, top }
+}
+
+// a x = b once more, for a matrix or an answer that overflowed. Each column is solved alone. Its values go in groups of similar size,
+// so that small ones keep their digits beside large ones.
+@overflow(wrap)
+priv fn solve_apart(move a: Vec<f64>, b: [f64], n: u64, cols: u64) -> Vec<f64> fails { linalg.Error } {
+    let e = even_lu(move a, n)?
+    if e.f.singular { fail .Singular }
+    let x = Vec.filled(n * cols, 0.0f64)
+    for c in 0..cols {
+        let side = Vec.from_fn(n, |i| b[i * cols + c])
+        loop {
+            let most = -10000i64
+            for i in 0..n { if side[i] != 0.0 { most = std.num.max(most, exponent(side[i]) - e.rows[i]) } }
+            if most == -10000 { break }
+            let part = Vec.filled(n, 0.0f64)
+            for i in 0..n {
+                if side[i] == 0.0 || exponent(side[i]) - e.rows[i] < most - 400 { continue }
+                // 2^-500 below the matrix, which leaves room on both sides of the answer.
+                part[i] = moved(side[i], e.top - 500 - most - e.rows[i])
+                side[i] = 0.0
+            }
+            let y = e.f.solve(part, 1)?
+            if !all_finite(y) { fail .NotConverged }
+            for j in 0..n { x[j * cols + c] += moved(y[j], 500 + most - e.columns[j]) }
+        }
+    }
+    x
 }
 
 // Whether some rows or columns are much smaller than others, in an m by n matrix or a symmetric one given by its upper triangle.
@@ -658,17 +815,17 @@ priv fn solve_stack(mut a: Vec<f64>, n: u64, mut x: Vec<f64>, cols: u64, owners:
     let swaps = Vec.filled(count * n, 0u64)
     for i in 0..count {
         let part = a.slice_mut(i * size, (i + 1) * size)
-        scales.push(with_room(mut part))
-        if eliminate_small(mut part, n, mut swaps[i * n..(i + 1) * n]) { fail .Singular }
+        let (scale, risky) = with_room(mut part, n)
+        scales.push(scale)
+        let singular = eliminate_small(mut part, n, mut swaps[i * n..(i + 1) * n])
+        if spoil_overflow(mut part, singular, risky) { fail .Singular }
     }
-    // One look at all right sides, because one for each takes a tenth of the time with three rows.
-    let large = top_size(x) >= LARGE
     for i in 0..owners.len() {
         let k = owners[i]
         let part = x.slice_mut(i * wide, (i + 1) * wide)
-        let power = if large || scales[k] < 0 { side_with_room(mut part, scales[k]) } else { -scales[k] }
+        let powers = sides_with_room(mut part, cols, scales[k])
         solve_small(a[k * size..(k + 1) * size], n, swaps[k * n..(k + 1) * n], mut part, cols)
-        stretch(mut part, power)
+        stretch_sides(mut part, cols, powers)
     }
 }
 
@@ -690,8 +847,9 @@ priv struct ScaledLu {
 }
 
 priv fn scaled_lu(move a: Vec<f64>, n: u64) -> ScaledLu fails { linalg.Error } {
-    let scale = with_room(mut a)
+    let (scale, risky) = with_room(mut a, n)
     let f = Lu.new(move a, n)
+    f.singular = spoil_overflow(mut f.lu, f.singular, risky)
     if f.singular { fail .Singular }
     ScaledLu { f, scale }
 }
@@ -701,9 +859,9 @@ priv fn solve_part(a: ScaledLu, mut x: Vec<f64>, i: u64, cols: u64) fails { lina
     // The only right side moves.
     let alone = x.len() == wide
     let b = if alone { std.mem.take(mut x) } else { x[i * wide..(i + 1) * wide].to_vec() }
-    let power = side_with_room(mut b, a.scale)
+    let powers = sides_with_room(mut b, cols, a.scale)
     let y = a.f.solve(b, cols)?
-    stretch(mut y, power)
+    stretch_sides(mut y, cols, powers)
     if alone { x = y } else { let _ = std.slice.copy_from(mut x[i * wide..(i + 1) * wide], y) }
 }
 
@@ -715,8 +873,9 @@ priv fn invert_stack(mut a: Vec<f64>, n: u64) -> Vec<f64> fails { linalg.Error }
     for i in 0..a.len() / size {
         let part = a.slice_mut(i * size, (i + 1) * size)
         let y = out.slice_mut(i * size, (i + 1) * size)
-        let k = with_room(mut part)
-        if eliminate_small(mut part, n, mut swaps) { fail .Singular }
+        let (k, risky) = with_room(mut part, n)
+        let singular = eliminate_small(mut part, n, mut swaps)
+        if spoil_overflow(mut part, singular, risky) { fail .Singular }
         invert_small(part, n, swaps, mut y)
         stretch(mut y, -k)
     }
@@ -741,14 +900,24 @@ priv fn keep_result(mut out: Vec<f64>, move part: Vec<f64>, count: u64) {
 }
 
 // Zero exactly when `solve` calls the matrix singular, unless the result underflows.
-priv fn factor_determinant(move a: Vec<f64>, n: u64) -> f64 {
+priv fn factor_determinant(move a: Vec<f64>, n: u64) -> f64 fails { linalg.Error } {
+    let risky = may_overflow(top_size(a), n)
+    let kept: Vec<f64> = if risky { a.clone() } else { [] }
+    let swaps: Vec<u64> = []
     if n < LU_FROM {
-        let swaps = Vec.filled(n, 0u64)
+        swaps = Vec.filled(n, 0u64)
         let _ = eliminate_small(mut a, n, mut swaps)
-        return pivot_product(a, n, swaps)
+    } else {
+        let Lu { lu, swaps: own, .. } = Lu.new(move a, n)
+        a = lu
+        swaps = own
     }
-    let f = Lu.new(move a, n)
-    pivot_product(f.lu, n, f.swaps)
+    if !risky || all_finite(a) { return pivot_product(a, n, swaps, 0) }
+    let e = even_lu(move kept, n)?
+    if e.f.singular { return 0.0 }
+    let scale = -e.top * n.to_i64()
+    for i in 0..n { scale += e.rows[i] + e.columns[i] }
+    pivot_product(e.f.lu, n, e.f.swaps, scale)
 }
 
 // L of each n by n matrix in a, in place. The matrices have zeros above the diagonal.
