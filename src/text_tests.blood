@@ -52,6 +52,30 @@ test "text separators" {
     }
 }
 
+test "text replaces empty fields after trimming with the narrowed replacement" {
+    let f32_values = Tensor.from_text<f32>(",2,\n4,,6\n7,8,", ',', 0, .Some(0.1))?
+    assert f32_values.as_slice() == [0.1f32, 2.0, 0.1, 4.0, 0.1, 6.0, 7.0, 8.0, 0.1]
+    let f64_values = Tensor.from_text<f64>(" ;2; \n4; ;6\n7;8;", ';', 0, .Some(-3.5))?
+    assert f64_values.as_slice() == [-3.5, 2.0, -3.5, 4.0, -3.5, 6.0, 7.0, 8.0, -3.5]
+    let tab_values = Tensor.from_text<f64>("1\t \t3\n4\t5\t6", '\t', 0, .Some(9.0))?
+    assert tab_values.as_slice() == [1.0, 9.0, 3.0, 4.0, 5.0, 6.0]
+    let whitespace = Tensor.from_text<f64>("1,   ,3\n4,\t  ,6", ',', 0, .Some(std.f64.NAN))?
+    assert whitespace.as_slice()[0] == 1.0 && whitespace.as_slice()[1].is_nan() && whitespace.as_slice()[2] == 3.0
+    assert whitespace.as_slice()[4].is_nan()
+    assert Tensor.from_text<f64>("1,,3", ',', 0, .Some(std.f64.NAN))?.as_slice()[1].is_nan()
+}
+
+test "text missing replacement leaves errors, malformed numbers and widths intact" {
+    assert (try Tensor.from_text<f64>("1,,3")) is .Err(.TextNumber { line: 1, column: 2 })
+    assert (try Tensor.from_text<f64>("1,,3", ',', 0, .None)) is .Err(.TextNumber { line: 1, column: 2 })
+    assert (try Tensor.from_text<f64>("1,no,3", ',', 0, .Some(0.0))) is .Err(.TextNumber { line: 1, column: 2 })
+    assert (try Tensor.from_text<f64>("1,2\n3", ',', 0, .Some(0.0))) is .Err(.TextColumns { line: 2, expected: 2, actual: 1 })
+    assert (try Tensor.from_text<f64>("1,2\n3,4,5", ',', 0, .Some(0.0))) is .Err(.TextColumns { line: 2, expected: 2, actual: 3 })
+    let spaces = Tensor.from_text<f64>("1  2\n3\t4", ' ', 0, .Some(0.0))?
+    assert spaces.shape() == [2, 2] && spaces.as_slice() == [1.0, 2.0, 3.0, 4.0]
+    assert Tensor.from_text<f64>("\n # comment\n1,2", ',', 0, .Some(0.0))?.as_slice() == [1.0, 2.0]
+}
+
 test "text errors name the line and the column" {
     assert (try read_text("x,y\n1,2")) is .Err(.TextNumber { line: 1, column: 1 })
     assert read_text("x,y\n1,2", ',', 1)?.as_slice() == [1.0, 2.0]

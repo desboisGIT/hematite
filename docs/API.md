@@ -689,23 +689,26 @@ let text = data.to_text()?
 std.sys.Fs.write("numbers.csv", std.bytes.of_str(text))?
 ```
 
-If you control the input, write `nan` for a missing number. An empty field gives `.TextNumber`.
+Use `missing` to replace empty fields, including fields containing only spaces or tabs between explicit separators.
+For example, `hematite.Tensor.from_text<f64>(raw, ',', 0, .Some(std.f64.NAN))?` reads blank CSV cells as NaN.
+With a space separator, runs of spaces and tabs remain one separator, so they do not create missing fields.
 Use `data.nan_reduce_axis(0, .Mean)?` to get each column's mean without the missing numbers.
 
 | Call | Result |
 |---|---|
-| `Tensor.from_text<f64>(text, separator, skip_rows)?` | A matrix `[rows, columns]`, also for one row or one column. `text` is a `str` or bytes. The separator is `','` and `skip_rows` is 0 by default. |
+| `Tensor.from_text<f64>(text, separator, skip_rows, missing)?` | A matrix `[rows, columns]`, also for one row or one column. `text` is a `str` or bytes. The separator is `','`, `skip_rows` is 0, and `missing` is `.None` by default. A supplied f64 replacement is narrowed to the tensor's element type. |
 | `v.to_text(separator)?` | A `str` with one line for each row of a matrix, or one value on each line for a vector. The separator is `','` by default. |
 
 - **Separator.** One ASCII byte such as `';'` or `'\t'`. A space stands for any run of spaces and tabs, so aligned columns work. Letters, digits and
   `+ - . # "` give `.TextSeparator`, and so do line ends and bytes from 128.
 - **Numbers.** Decimal numbers, `nan`, `inf` and `infinity`, with a sign and in any case. Each one is rounded once to the nearest f32 or f64. NumPy rounds to f64
   first, so its f32 can differ in rare cases. Numbers that are too large become infinite. Spaces and tabs around a number are ignored.
+- **Missing fields.** Empty fields use `missing` when supplied, after trimming surrounding spaces and tabs. Without it, an empty field gives `.TextNumber`. This applies to leading, middle and trailing empty fields.
 - **Lines.** LF and CRLF, with or without one at the end. A UTF-8 byte order mark at the start is ignored.
 - **Left out.** Blank lines, and everything from `#` to the end of a line, as in NumPy. `skip_rows` counts every line, also blank ones and comments.
 - **No numbers.** An empty text, or one with only comments or skipped lines, gives the shape `[0, 0]`. NumPy warns and gives no rows too. Check `is_empty()` if you need data.
 - **Writing.** Each number has the fewest digits that read back to the same bits. A NaN is written as `nan`, without its sign and payload. An array without values gives an empty text.
-- **Not supported.** Quoted text, columns of other types, and missing values: an empty field is an error. For those use the `csv` package, as
+- **Not supported.** Quoted text and columns of other types. For those use the `csv` package, as
   [the sensors example](../examples/sensors.blood) does.
 
 | Error | Meaning |

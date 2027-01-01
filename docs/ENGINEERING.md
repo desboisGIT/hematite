@@ -3715,3 +3715,15 @@ Each pair gives default and BLOOD_CPU=native with identical source.
 
 On an Apple M4, two runs of the survey for each version by turns, 1024 squared, f64: `expm1` went from 3.12 to 1.8 ms, from 1.35 to 0.80 of NumPy's time,
 and in f32 from 1.45 to 0.61 of it. `exp` and `log1p` kept their time.
+
+## 2027-01-02 · Missing fields in text tables
+
+`Tensor.from_text` accepts an optional f64 replacement after `skip_rows`. Narrow it once with
+`Element.narrow<T>` and insert it only when trimming leaves a field empty. This keeps numeric text
+on the existing parser path and makes f32 replacements follow the same narrowing rule as other
+element conversions. A missing replacement leaves empty fields on the existing `.TextNumber` path.
+
+Explicit separators retain empty fields after trimming spaces and tabs around each field, including
+whitespace-only fields. The space separator still consumes each run of spaces and tabs as one
+separator, so repeated blanks do not become missing columns. Blank and comment-only lines continue
+to be skipped.
