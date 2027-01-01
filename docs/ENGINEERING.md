@@ -3218,7 +3218,7 @@ Fastest of 20 to 25 samples on an Apple M4, one thread, in µs. Other programs w
 
 ## 2027-01-01 · Calling array methods on tensors (#185)
 
-I tried small owner and borrowed window types outside Hematite with Blood 0.0.30.
+We tried small owner and borrowed window types outside Hematite with Blood 0.0.30.
 
 - An explicit conversion works. Blood did not insert it for a missing method. It reported `dot_call`.
   A method on a type parameter with a trait bound gave the same error at the concrete call.
@@ -3255,6 +3255,6 @@ Blood 0.0.30 and NumPy 2.6.0, under the shared timing lock. The base was `9139fb
   These are warm comparisons. They do not measure a clean compiler cache.
 - One pass of `benchmarks/survey.py` each way gave a median after/before ratio of 1.001 across
   330 cases. Six were over 1.10 and 18 below 0.90. The survey binaries were byte for byte identical.
-- The survey uses views. I also timed the f64 cosine, scale and shift chain in a release consumer.
-  I alternated the order, discarded two warmup pairs and kept ten pairs. Median time ratios for
+- The survey uses views. We also timed the f64 cosine, scale and shift chain in a release consumer.
+  We alternated the order, discarded two warmup pairs and kept ten pairs. Median time ratios for
   direct calls over explicit views were 1.004 at 8 × 8, 1.002 at 128 × 128 and 0.995 at 1024 × 1024.
