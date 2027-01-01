@@ -210,6 +210,9 @@ v0.5.1 on an Apple M4 with one thread, against NumPy 2.6.0 and raw Blood. Median
 "Raw Blood" is a loop without Hematite that calls the method of each number and pushes the result to a `Vec` with room for all values. It is in
 [functions.blood](functions.blood).
 
+These times are from Blood 0.0.28. In Blood 0.0.30 the loops are faster, and Hematite hardly changes. With 1024 × 1024 values, `exp`, `log`, `sin` and `cos`
+of Hematite are then 1.5, 1.9, 2.0 and 2.0 times as fast as raw Blood in f64, and 3.6, 6.1, 3.5 and 3.7 times in f32 on `main`.
+
 | Function | n | Type | v0.5.0 | v0.5.1 | Raw Blood | NumPy | Against raw Blood | Against NumPy |
 |---|---:|---|---:|---:|---:|---:|---:|---:|
 | `exp` | 128 | f32 | 18.3 | 16.6 | 34.4 | 20.9 | 2.07x | 1.26x |
@@ -307,6 +310,9 @@ The comparisons with NumPy below therefore still hold.
 | 16 | 2,688 | 472 | 2,783 | 310 |
 | 64 | 163,247 | 14,085 | 163,181 | 7,808 |
 | 512 | 101,963,291 | 4,853,750 | 89,929,959 | 2,418,042 |
+
+These times are from Blood 0.0.28. In Blood 0.0.30 `blas.Ref` is about ten times as fast for large products. There `Portable` is as fast up to
+32 rows, slower with 48, and 1.5 to 3.6 times as fast from 64 to 512 rows, in one run on a busy M4.
 
 `hematite.Portable` is slower than `blas.Ref` for a single number. Apple's Accelerate is still about 8 times faster at n = 512.
 On a hosted Xeon 6973P-C, `Portable` was 47 times as fast as `blas.Ref` for f64 at n = 512 in one run
