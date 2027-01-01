@@ -50,7 +50,8 @@ Tested on Blood 0.0.28 and 0.0.30. Blood is pre-alpha. Hematite runs on the CPU.
 
 <a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-blood.png" width="838" alt="2x raw Blood. Times as fast as a plain Blood loop: exp 2.2x, log 2.4x, sin 2.0x, cos 2.0x. f64, 1024 by 1024 values, one thread, Apple M4."></a>
 
-Raw Blood is a plain loop that calls `exp`, `ln`, `sin` or `cos` on each number. In f32, `exp` is still faster than NumPy, but `log`, `sin` and `cos`
+Raw Blood is a plain loop that calls `exp`, `ln`, `sin` or `cos` on each number. Both pictures are from Blood 0.0.28. Blood 0.0.30 has faster loops: there
+`exp` is 1.5 and `log` 1.9 times as fast as raw Blood, and `sin` and `cos` still 2.0 times. In f32, `exp` is still faster than NumPy, but `log`, `sin` and `cos`
 take 1.1 to 1.3 times as long. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
 and [where NumPy is faster](#evidence-and-limits).
 

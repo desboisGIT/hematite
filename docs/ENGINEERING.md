@@ -3189,3 +3189,29 @@ between 1.00 and 1.04 times, from 4 to 256 rows.
 The review compared gradients with 3,000 cases at 100 digits, 640 layer cases, 3,496 single matrices, 61,560 points of six functions and 4,158 powers. It did not cover stacks, PyTorch or speed.
 Two of its findings stay as they are, because the direct formula in NumPy does the same. The gradient of `atan` at 2^512 is 0 when its weight is near 2^1023, where the exact value is 0.5.
 `batch_norm_saved` gives infinity when a value minus its mean is out of range, even if the result after the division would fit.
+
+## 2027-01-01 · The speed record compares with v0.5.2
+
+`make benchmark` runs on `main` only, so the pull request for Blood 0.0.30 did not show that it failed: it rebuilt v0.3.0, which newer Blood refuses.
+It now rebuilds v0.5.2 and changes only the pin of the Blood version there. Both sides use one compiler, so the ratios show our own changes.
+
+### Blood 0.0.30 against 0.0.28
+
+Fastest of 20 to 25 samples on an Apple M4, one thread, in µs. Other programs were running, so differences under about 10% mean nothing.
+
+| Work | Code | 0.0.28 | 0.0.30 |
+|---|---|---:|---:|
+| `blas.Ref`, 512 rows | v0.5.2 | 243,426 | 18,764 |
+| Sum, 1024 × 1024 | v0.5.2 | 838 | 1,458 |
+| Sum, 1024 × 1024 | `main` | 263 | 260 |
+| `exp` loop, f64 | plain Blood | 2,301 | 1,523 |
+| `log` loop, f64 | plain Blood | 4,362 | 3,496 |
+| `sin` loop, f64 | plain Blood | 3,559 | 3,556 |
+| `cos` loop, f64 | plain Blood | 3,413 | 3,597 |
+| `exp`, f64 | `main` | 1,050 | 989 |
+| `log`, f64 | `main` | 1,876 | 1,805 |
+
+- **Blood's reference product is about ten times as fast.** Our comparisons with it were true for 0.0.28 only, and now say so. The same holds for the plain
+  loops with `exp` and `log`.
+- **Sums of v0.5.2 take 1.7 times as long on 0.0.30.** Why was not studied. The lanes of `main` are not affected, so v0.6 solves it.
+- Rows, columns, reversed and copied arrays of `main` stay within 4%.
