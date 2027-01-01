@@ -269,6 +269,7 @@ priv fn spread_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, ddo
             }
         }
     }
+    if g.count >= 4 && dense_rows(v, g, axis) { row_spreads(v, g, ddof, root, mut data) }
     for i in data.len()..g.count { data.push(Element.narrow<T>(spread(v, group_at(g, v, i), ddof, root))) }
     Tensor { data, dims: g.shape }
 }
