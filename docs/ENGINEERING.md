@@ -3676,3 +3676,42 @@ return during the first pass. Row argmax in the same runs, in µs.
 
 On an Apple M4 both changes help too. Two runs of the survey for each version, by turns, in µs for f64 at 1024²: taking columns went from 1053 to 275
 and row argmax from 226 to 185. Against NumPy that is 0.15 and 0.33 of its time there.
+
+## 2027-01-01 · Array expm1 on a Ryzen 7 7700X
+
+Both types use four f64 lanes, the exponent index, scale and polynomial from
+`exp`, and the same lanes for tails and slices. Subtract one before scaling
+by adding 1 - 2^-n to the reduced argument. For f64 keep the lost terms
+of both additions and split ln(2) so its high part times n is exact.
+Squaring the rounded remainder gave 1.052 ulp near 0.34812. Dropping
+the square of the low part gave 172.095 ulp near 708.75. Keep both parts
+through the quadratic term. Below -38 return -1. Above 709 and for NaN
+keep Blood's scalar call. Preserve both signs of zero.
+
+On 400,000 generated f64 values against 85-digit Decimal the largest
+error went from 0.784622 to 0.674639 ulp, and another 200,000 gave 0.675302. 4,517 results moved one step.
+The sample includes both sides of reduction boundaries, tiny inputs,
+large negatives and overflow. For every f32 bit pattern the peak against
+Blood's scalar f64 result was 0.499999999 ulp or less before and after.
+All non-NaN f32 bits matched. To repeat with 120 digits, run
+`make check-curves CURVES_COUNT=400000 CURVES_STRIDE=1`.
+Graphs still differentiate with exp. Array tanh and sinh call Blood directly.
+Selecting the larger addend first for the log1p correction gave no clear
+gain (f32 1.325 to 1.340 ms, f64 1.862 to 1.854 ms), so keep the old sum.
+
+Ubuntu, Blood 0.0.30 release, one thread pinned to CPU 4, nice 19,
+load 1.84, 2.05, 1.77. Median ms of 14 allocating calls or batches per
+build, two runs in reverse order. Survey inputs at 1024 squared, jobs
+10, 11, 12 and 16, plus Portable x.matmul(y) on the same square arrays.
+Each pair gives default and BLOOD_CPU=native with identical source.
+
+| Function | f32 before | f32 after | f64 before | f64 after |
+|---|---:|---:|---:|---:|
+| exp | 0.314 / 0.299 | 0.309 / 0.351 | 0.946 / 0.998 | 0.986 / 0.956 |
+| log | 0.377 / 0.312 | 0.400 / 0.372 | 1.656 / 1.187 | 1.808 / 1.193 |
+| expm1 | 3.344 / 3.327 | 1.382 / 1.335 | 3.111 / 3.072 | 1.654 / 1.248 |
+| tan | 1.299 / 1.199 | 1.352 / 1.286 | 2.447 / 2.082 | 2.555 / 2.103 |
+| matmul | 17.262 / 17.603 | 17.869 / 17.366 | 31.790 / 34.243 | 32.889 / 34.454 |
+
+On an Apple M4, two runs of the survey for each version by turns, 1024 squared, f64: `expm1` went from 3.12 to 1.8 ms, from 1.35 to 0.80 of NumPy's time,
+and in f32 from 1.45 to 0.61 of it. `exp` and `log1p` kept their time.

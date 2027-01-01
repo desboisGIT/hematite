@@ -1,4 +1,4 @@
-"""Check pow, log1p and tan in f64 against Decimal, and all fast f32 math functions against Blood's f64 functions.
+"""Check pow, log1p, tan and expm1 in f64 against Decimal, and all fast f32 math functions against Blood's f64 functions.
 
 Arguments: the number of f64 samples per function, and the step between the f32 bit patterns. A step of 1 tries all of them.
 """
@@ -12,11 +12,13 @@ from decimal import Decimal, Overflow, getcontext
 
 from sincos import reference, unpack
 
-SINGLE = ("exp", "log", "sin", "cos", "tan", "log1p", "pow 3", "pow 0.7", "pow -1.3")
-DOUBLE = ("pow", "log1p", "tan")
+SINGLE = ("exp", "log", "sin", "cos", "tan", "log1p", "pow 3", "pow 0.7", "pow -1.3", "expm1")
+DOUBLE = ("pow", "log1p", "tan", "expm1")
 
 
 def exact(name, x, exponent):
+    if name == "expm1":
+        return Decimal(x).exp() - 1
     if name == "tan":
         s, c = reference(x)
         return s / c
@@ -34,7 +36,7 @@ def double(name, count):
     assert len(rows) == count
     for row in rows:
         x, exponent, y = map(unpack, row.split())
-        if name == "log1p" and abs(x) < 1e-30:
+        if name in ("log1p", "expm1") and abs(x) < 1e-30:
             assert y == x, (x, y)
             continue
         want = exact(name, x, exponent)
@@ -48,7 +50,7 @@ def double(name, count):
 
 
 def single(name, stride):
-    row = subprocess.check_output(["build/check-curves", str(SINGLE.index(name)), str(stride)], text=True).split()
+    row = subprocess.check_output(["build/check-curves", str(13 if name == "expm1" else SINGLE.index(name)), str(stride)], text=True).split()
     return f"{name} f32: every {stride}th value, max {float(row[0]):.6f} ulp at {row[1]}", float(row[0])
 
 

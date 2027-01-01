@@ -26,3 +26,32 @@ test "the expm1 slope recomputes the array exponential bit for bit" {
         for i in 0..5 { assert flat(g.value(slope)?, i).to_bits() == y.as_slice()[i].to_bits() }
     }
 }
+
+test "expm1 keeps the low part of the reduction and the sign of zero" {
+    let v = View.from_slice<f64>([7], [0.34811871399590943, 708.747693230797, -0.444925347555414,
+        0.34800710159966974, -0.0, -4.9e-324, 0.34811871399590943])?
+    let bits: [u64; 7] = [4601172822416385887, 9211756702108972252, 13823513129574409652,
+        4601169974717938072, 9223372036854775808, 9223372036854775809, 4601172822416385887]
+    let y = v.expm1()
+    for i in 0..7 { assert y.as_slice()[i].to_bits() == bits[i] }
+}
+
+test "expm1 graph values and slopes match array kernels" (seed: u64, mut t: std.Tape) {
+    provide { Portable } {
+        let rng = std.rand.seeded(seed)
+        let n = 1 + t.pick(24)
+        let xs = Vec.with_capacity<f64>(n)
+        for i in 0..n { xs.push(rng.unit() * 60.0 - 50.0) }
+        let v = View.from_slice<f64>([n], xs)?
+        let g = Graph.new<f64>()
+        let x = g.input(v)
+        let y = g.expm1(x)?
+        let slope = g.gradient(g.sum(y)?, [x])?[0]
+        let values = v.expm1()
+        let slopes = v.exp()
+        for i in 0..n {
+            assert flat(g.value(y)?, i).to_bits() == values.as_slice()[i].to_bits()
+            assert flat(g.value(slope)?, i).to_bits() == slopes.as_slice()[i].to_bits()
+        }
+    }
+}
