@@ -18,14 +18,14 @@ runs:
         install() { sudo apt-get install -y --no-install-recommends libopenblas-dev clang-18; }
         install || { sudo apt-get update -o Acquire::Languages=none && install; }
         echo "BLOOD_CC=clang-18" >> "$GITHUB_ENV"
-    - name: Verify and install Blood 0.0.28
+    - name: Verify and install Blood 0.0.30
       shell: bash
       env:
         PLATFORM: ${{ inputs.platform }}
       run: |
         cd "$RUNNER_TEMP"
-        archive=blood-0.0.28-$PLATFORM.tar.gz
-        curl --retry 3 -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.28/$archive" -o "$archive"
+        archive=blood-0.0.30-$PLATFORM.tar.gz
+        curl --retry 3 -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.30/$archive" -o "$archive"
         awk -v file="$archive" '$2 == file' "$GITHUB_WORKSPACE/validation/toolchains.sha256" | shasum -a 256 -c -
         mkdir toolchain
         tar -xzf "$archive" -C toolchain

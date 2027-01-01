@@ -1,31 +1,31 @@
 # Hematite
 
-> NumPy-style arrays for Blood, with automatic differentiation and neural network training. f32 and f64 tensors (ndarrays) for the Blood programming language, with views, broadcasting, statistics, random numbers, NumPy files, linear algebra and matrix products. For scientific computing and for training small and medium networks on the CPU. MIT license, pre-1.0, tested on Blood 0.0.28.
+> NumPy-style arrays for Blood, with automatic differentiation and neural network training. f32 and f64 tensors (ndarrays) for the Blood programming language, with views, broadcasting, statistics, random numbers, NumPy files, linear algebra and matrix products. For scientific computing and for training small and medium networks on the CPU. MIT license, pre-1.0, tested on Blood 0.0.28 and 0.0.30.
 
 Add it to a Blood package:
 
-    blood pkg add github:desboisGIT/hematite@v0.5.1
+    blood pkg add github:desboisGIT/hematite@v0.5.2
     blood pkg add blas   # for matrix products, gradients and conv2d
 
 `blood pkg search` lists Blood's own packages only, so Hematite does not appear there. After adding it, `blood map --sig 'hematite.*'` prints every signature.
 
 For training: `Graph` with `gradient`, `relu`, `conv2d`, `max_pool2d`, `mean_pool2d`, `layer_norm`, `dropout`, `log_softmax` and `cross_entropy`. `Adam` and `GradientDescent` with momentum. `to_safetensors` and `from_safetensors` for weights. A dense layer is `matmul` and `add`, and an embedding is `take`.
 
-Not in v0.5.1: no GPU, f32 and f64 only. One thread, except for large matrix products if you copy [threads.blood](https://github.com/desboisGIT/hematite/blob/v0.5.1/examples/threads.blood). No batch normalization, recurrent or attention layers yet. No integer arrays or sorting.
+Not in v0.5.2: no GPU, f32 and f64 only. One thread, except for large matrix products if you copy [threads.blood](https://github.com/desboisGIT/hematite/blob/v0.5.2/examples/threads.blood). No batch normalization, recurrent or attention layers yet. No integer arrays or sorting.
 
 ## Use it
 
 - [Agent skill](https://raw.githubusercontent.com/desboisGIT/hematite/main/skills/hematite/SKILL.md): two complete programs (one trains a network), tables from task to call, and fixes for common compiler errors. Start here.
-- [Train a network](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.1/docs/TRAINING.md): a guide with tested snippets for starting weights, training steps, embeddings, batches, dropout, gradient checks and saved weights.
-- [Small training program](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.1/examples/xor.blood): complete, 38 lines, with Adam.
-- [API](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.1/docs/API.md): every operation, its errors and edge cases, for v0.5.1.
-- [From NumPy](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.1/docs/NUMPY.md): the Hematite call for 72 of 100 common NumPy functions, tested, and what is missing.
-- [Cookbook](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.1/docs/COOKBOOK.md): common loops and the call that replaces each one.
-- [Examples](https://github.com/desboisGIT/hematite/tree/v0.5.1/examples): correlation from a CSV, regression with several predictors, curve fitting, a Gaussian process, heat simulation, two networks that read digits and one that writes text.
+- [Train a network](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.2/docs/TRAINING.md): a guide with tested snippets for starting weights, training steps, embeddings, batches, dropout, gradient checks and saved weights.
+- [Small training program](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.2/examples/xor.blood): complete, 38 lines, with Adam.
+- [API](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.2/docs/API.md): every operation, its errors and edge cases, for v0.5.2.
+- [From NumPy](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.2/docs/NUMPY.md): the Hematite call for 72 of 100 common NumPy functions, tested, and what is missing.
+- [Cookbook](https://raw.githubusercontent.com/desboisGIT/hematite/v0.5.2/docs/COOKBOOK.md): common loops and the call that replaces each one.
+- [Examples](https://github.com/desboisGIT/hematite/tree/v0.5.2/examples): correlation from a CSV, regression with several predictors, curve fitting, a Gaussian process, heat simulation, two networks that read digits and one that writes text.
 
 ## Judge it
 
-- [Image network](https://github.com/desboisGIT/hematite/blob/v0.5.1/examples/images/README.md): over five seeds it read 336 to 341 of 360 unseen digits, 93.83% on average, the same as the same network in PyTorch. PyTorch was faster: training took 262 ms in Blood and 227 ms in PyTorch, at the median on one thread of an Apple M4. [Raw results](https://github.com/desboisGIT/hematite/blob/v0.5.1/benchmarks/results/apple-m4-images.json).
+- [Image network](https://github.com/desboisGIT/hematite/blob/v0.5.2/examples/images/README.md): over five seeds it read 336 to 341 of 360 unseen digits, 93.83% on average, the same as the same network in PyTorch. PyTorch was faster: training took 262 ms in Blood and 227 ms in PyTorch, at the median on one thread of an Apple M4. [Raw results](https://github.com/desboisGIT/hematite/blob/v0.5.2/benchmarks/results/apple-m4-images.json).
 - [Benchmarks](https://github.com/desboisGIT/hematite/blob/main/benchmarks/README.md): raw samples against NumPy, including where Hematite is slower.
 - [Roadmap](https://github.com/desboisGIT/hematite/blob/main/docs/ROADMAP.md): what comes next and what is missing.
 

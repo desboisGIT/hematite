@@ -5,6 +5,9 @@
 - New: `solve`, `inverse`, `cholesky`, `qr`, `svd` and `eigen_symmetric` take stacks of matrices, with any number of leading axes, like NumPy 2. `solve` broadcasts
   them. Each result has the bits of a call with that matrix alone. On an Apple M4, 1000 systems of 3 × 3 take about two fifths of the time of a loop, and of NumPy's time.
   No stack we measured took more than twice NumPy's time. See [the API](docs/API.md#stacks-of-matrices). `cholesky` of one matrix is faster too, by about a quarter with 32 to 128 rows.
+- New: `Graph.tanh`, `sinh`, `cosh`, `asin`, `acos` and `atan`, with gradients of any order. By [@CodewChinmay](https://github.com/CodewChinmay).
+- `pow(2.0)`, `pow(1.0)` and `pow(-1.0)` compute `x * x`, a copy and `1 / x` directly. By [@tedin7](https://github.com/tedin7).
+- Developed and tested on Blood 0.0.30.
 - New: `Graph.attention`, scaled dot-product attention with an optional mask, for any number of heads, and `Mask.causal` for texts. A query that may attend to
   nothing gives zeros. [The guide](docs/TRAINING.md#use-attention) shows several heads, and [an example](examples/recall.blood) shows what attention changes.
 - New: `Graph.batch_norm` for training, which also gives the mean and variance of the batch, and `Graph.batch_norm_saved` for use after training. See
@@ -82,6 +85,11 @@
 - New: Fourier transforms of any length and along any axis, like `np.fft`. `x.rfft()?` takes real values and `z.irfft(n)?` returns them. `fft` and `ifft` take complex values,
   as a `hematite.Complex` with one tensor of real and one of imaginary parts. `Tensor.rfftfreq` and `Tensor.fftfreq` give the frequencies. On an Apple M4 most
   measured lengths take between three fifths and one and a half times NumPy's time. See [the API](docs/API.md#fourier-transforms).
+
+## v0.5.2 · Works with newer Blood
+
+Hematite v0.5.1 and older do not compile on Blood 0.0.29 and newer, which no longer accept `pub impl`. This version does.
+It is tested on Blood 0.0.28 and 0.0.30. Nothing else changed: no public name and no result differs from v0.5.1.
 
 ## v0.5.1 · Faster math
 

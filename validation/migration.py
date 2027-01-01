@@ -1,6 +1,7 @@
 """Migrate the v0.2.0 examples with the published script and compare their output.
 
-The old programs run against v0.2.0 and the migrated ones against this checkout.
+v0.2.0 does not compile on Blood 0.0.29 or newer, so its output is recorded in v0.2.0-output.json, from Blood 0.0.28 on
+an Apple M4. The migrated programs run against this checkout.
 Only the documented changes to the decay RMSE and heat field are allowed. `predict` prints nothing and checks itself with
 assertions. The migrated example tests must pass too.
 """
@@ -45,7 +46,6 @@ def main():
         old.mkdir()
         new.mkdir()
         unpack(RELEASE, old)
-        subprocess.run(["blood", "pkg", "fetch"], cwd=old, check=True, stdout=subprocess.DEVNULL)
         # This checkout, with its examples replaced by those of v0.2.0.
         for name in subprocess.check_output(["git", "ls-files"], text=True).splitlines():
             if not name.startswith("examples/") and Path(name).is_file():
@@ -58,7 +58,8 @@ def main():
         for name in ("images", "letters"):
             shutil.copytree(f"examples/{name}", new / "examples" / name)
         subprocess.run(["blood", "test", "--release", "--frozen", "examples", "digits"], cwd=new, check=True, stdout=subprocess.DEVNULL)
-        before, after = outputs(old), outputs(new)
+        recorded = json.loads(Path("validation/v0.2.0-output.json").read_text())
+        before, after = {name: text.encode() for name, text in recorded.items()}, outputs(new)
         # SIMD exp changes this one field by one ulp. Pin both values and
         # keep the byte comparison for the rest of the fit.
         old_rmse = b'"rmse":0.010248990417698377'

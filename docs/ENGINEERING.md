@@ -3046,6 +3046,38 @@ new programs took turns. The first two rows are from `benchmarks.layers.main`, a
 Batch normalization now takes 0.30 to 0.68 times the time of the plain formula, by the medians. The limit was 1.5. Groups or rows of only a few neighbours gain least, because
 they are added one value at a time. The time for rows of three also changes by up to a factor of two with the order of the calls in a program.
 
+## 2027-01-01 · Direct paths for `pow(2.0)`, `pow(1.0)` and `pow(-1.0)` (#40)
+
+`map_math` in `src/math.blood` now handles exponents `2.0`, `1.0` and `-1.0` directly in the element type instead of running the general `Power` curve (`exp(exponent * log(x))`):
+
+- `pow(2.0)` computes `x * x` with `std.simd.f64x4` / `std.simd.f32x8` into a stack scratch buffer copied via `copy_from_slice` (avoiding a zero-fill pass).
+- `pow(1.0)` returns `v.to_tensor()`, copying every bit unchanged (including signed zeros and NaN payloads).
+- `pow(-1.0)` computes `1 / x` with the same SIMD layout in the element type.
+- All other exponents stay on `curve(v, power(exponent, single))` unchanged.
+
+### Numerical change
+
+For `f64`, `pow(2.0)` now matches `x * x` bit for bit, which is the correctly rounded square and can differ in the last bit from `exp(2 log(x))`. For `f32`, `pow(2.0)` and `pow(-1.0)` now compute directly in `f32` instead of widening to `f64`. `pow(1.0)` copies input bits verbatim.
+
+### Measurements
+
+Linux 6.12 x86_64 (QEMU Virtual CPU, 1 thread), Blood 0.0.28 release, 1024 × 1024 values, best of 7 calls (same machine before and after):
+
+| Call | Before | After | Speedup | NumPy 2.5.4 `np.power` |
+|---|---:|---:|---:|---:|
+| `f64 pow(2.0)` | 12,661 µs | 1,242 µs | 10.2× | 2,567 µs |
+| `f64 pow(1.0)` | 13,441 µs | 1,119 µs | 12.0× | 2,242 µs |
+| `f64 pow(-1.0)` | 13,193 µs | 1,182 µs | 11.2× | 2,190 µs |
+| `f32 pow(2.0)` | 7,937 µs | 193 µs | 41.1× | 1,225 µs |
+| `f32 pow(1.0)` | 7,763 µs | 176 µs | 44.1× | 1,193 µs |
+| `f32 pow(-1.0)` | 7,336 µs | 193 µs | 38.0× | 1,335 µs |
+| `f64 pow(3.0)` (control) | 13,002 µs | 12,689 µs | 1.0× | — |
+| `f32 pow(3.0)` (control) | 7,689 µs | 7,451 µs | 1.0× | — |
+
+On the same run, `f64 to_tensor` took 1,075 µs, `f64 mul(x,x)` 1,321 µs, `f32 to_tensor` 189 µs and `f32 mul(x,x)` 371 µs.
+
+Not checked: OpenBLAS-dependent targets (`validation.compare`, `examples.threads`, `benchmarks.main`), macOS/Apple Silicon, and ARM64.
+
 ## 2026-12-31 · Graph rules for hyperbolic and inverse trigonometric math
 
 - Added graph methods for the six elementwise math functions. Their backward
@@ -3056,7 +3088,7 @@ they are added one value at a time. The time for rows of three also changes by u
   independent NumPy gradient comparisons in both element types. The checks use
   moderate inputs inside the inverse trigonometric domain.
 
-## Stacks of matrices (#176)
+## 2027-01-01 · Stacks of matrices (#176)
 
 `solve`, `inverse`, `cholesky`, `qr`, `svd` and `eigen_symmetric` take any number of leading axes. [The API](API.md#stacks-of-matrices) has the rules, and
 [the table](../benchmarks/README.md#stacks-of-matrices) the times.
@@ -3092,3 +3124,20 @@ On an Apple M4, no stack took more than 1.01 times the loop or 1.84 times NumPy,
 Single calls took between 0.70 and 1.03 times the time of before, except `qr` of one 4 × 4 f64 matrix. It took 8% longer in one program and the same time in another, with the same code.
 
 Not checked: Linux, Intel and AMD processors, and the time of stacks with more than 32 rows or with strides.
+
+## 2027-01-01 · Blood 0.0.30
+
+Blood 0.0.29 rejects `pub impl`, so v0.5.1 and older do not compile on it or on 0.0.30. v0.5.2 is v0.5.1 with the word `pub` removed
+in two places. Its 405 tests and the consumer check pass on 0.0.28 and 0.0.30 on an Apple M4.
+
+`main` now pins 0.0.30. One example had to change: 0.0.30 refuses `for t in done { views.push(t.view()) }`, because the view would outlive
+the borrowed loop element. Indexing the list, `done[i].view()`, is accepted. All other code stays as it was.
+On ARM, Blood now needs Clang 18 or newer, or Apple Clang 17 or newer. CI already used Clang 18 on Linux.
+
+The direct paths for `pow` were also timed on an Apple M4 with Blood 0.0.28, one pass of `benchmarks/survey.py`. `pow(2.0)` takes these shares of
+NumPy's time: 0.19 and 0.22 with 8 × 8 values in f32 and f64, 0.07 and 0.11 with 128 × 128, and 0.08 and 0.21 with 1024 × 1024.
+
+`benchmarks/pull_request.py` cannot compare two commits that pin different Blood versions, because one Blood refuses the locked packages of the
+other. It now says so and stops. The speed of 0.0.30 against 0.0.28 is not measured yet.
+
+v0.2.0 does not compile on 0.0.30 either, so `validation/migration.py` now compares with its recorded output, in `validation/v0.2.0-output.json`.

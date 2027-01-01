@@ -72,7 +72,7 @@ pub fn View.convert<T: Element + Copy + std.Storable, U: Element + Copy + std.St
     Tensor { data, dims: v.shape().to_vec() }
 }
 
-pub impl Element for f64 {
+impl Element for f64 {
     fn narrow(x: f64) -> f64 { x }
     fn wide(x: f64) -> f64 { x }
     @inline(always)
@@ -204,7 +204,7 @@ priv fn new_f64(xs: [f64], op: Binary, ys: [f64]) -> Vec<f64> {
     out
 }
 
-pub impl Element for f32 {
+impl Element for f32 {
     fn narrow(x: f64) -> f32 { x.to_f32() }
     fn wide(x: f32) -> f64 { x.to_f64() }
     @inline(always)

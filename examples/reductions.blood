@@ -43,7 +43,7 @@ pub fn reduce_axis<T: hematite.Element + Copy + std.Storable>(v: hematite.View<T
     let done: Vec<hematite.Tensor<T>> = []
     for p in move parts { done.push(p?) }
     let views: Vec<hematite.View<T>> = []
-    for t in done { views.push(t.view()) }
+    for i in 0..done.len() { views.push(done[i].view()) }
     let out = hematite.concatenate(views, cut)?
     if dims == .Drop {
         let shape = v.shape().to_vec()

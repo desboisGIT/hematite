@@ -39,6 +39,125 @@ priv fn evaluate(x: f64, op: MathOp) -> f64 {
     }
 }
 
+priv fn map_square_f64(xs: [f64]) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(xs.len())
+    let z: [f64; 16] = [0.0; 16]
+    let i: u64 = 0
+    while xs.len() - i >= 16 {
+        for j in 0..4u64 {
+            let a = std.simd.f64x4.load_slice(xs, i + j * 4)
+            std.simd.f64x4.store_slice(a * a, mut z, j * 4)
+        }
+        out.items.copy_from_slice(i, z, 0, 16)
+        i += 16
+    }
+    while xs.len() - i >= 4 {
+        let a = std.simd.f64x4.load_slice(xs, i)
+        std.simd.f64x4.store_slice(a * a, mut z, 0)
+        out.items.copy_from_slice(i, z, 0, 4)
+        i += 4
+    }
+    while i < xs.len() {
+        out.push(xs[i] * xs[i])
+        i += 1
+    }
+    out
+}
+
+priv fn map_reciprocal_f64(xs: [f64]) -> Vec<f64> {
+    let out = Vec.with_capacity<f64>(xs.len())
+    let one = std.simd.f64x4.splat(1.0)
+    let z: [f64; 16] = [0.0; 16]
+    let i: u64 = 0
+    while xs.len() - i >= 16 {
+        for j in 0..4u64 {
+            let a = std.simd.f64x4.load_slice(xs, i + j * 4)
+            std.simd.f64x4.store_slice(one / a, mut z, j * 4)
+        }
+        out.items.copy_from_slice(i, z, 0, 16)
+        i += 16
+    }
+    while xs.len() - i >= 4 {
+        let a = std.simd.f64x4.load_slice(xs, i)
+        std.simd.f64x4.store_slice(one / a, mut z, 0)
+        out.items.copy_from_slice(i, z, 0, 4)
+        i += 4
+    }
+    while i < xs.len() {
+        out.push(1.0 / xs[i])
+        i += 1
+    }
+    out
+}
+
+priv fn map_square_f32(xs: [f32]) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(xs.len())
+    let z: [f32; 32] = [0.0; 32]
+    let i: u64 = 0
+    while xs.len() - i >= 32 {
+        for j in 0..4u64 {
+            let a = std.simd.f32x8.load_slice(xs, i + j * 8)
+            std.simd.f32x8.store_slice(a * a, mut z, j * 8)
+        }
+        out.items.copy_from_slice(i, z, 0, 32)
+        i += 32
+    }
+    while xs.len() - i >= 8 {
+        let a = std.simd.f32x8.load_slice(xs, i)
+        std.simd.f32x8.store_slice(a * a, mut z, 0)
+        out.items.copy_from_slice(i, z, 0, 8)
+        i += 8
+    }
+    while i < xs.len() {
+        out.push(xs[i] * xs[i])
+        i += 1
+    }
+    out
+}
+
+priv fn map_reciprocal_f32(xs: [f32]) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(xs.len())
+    let one = std.simd.f32x8.splat(1.0f32)
+    let z: [f32; 32] = [0.0; 32]
+    let i: u64 = 0
+    while xs.len() - i >= 32 {
+        for j in 0..4u64 {
+            let a = std.simd.f32x8.load_slice(xs, i + j * 8)
+            std.simd.f32x8.store_slice(one / a, mut z, j * 8)
+        }
+        out.items.copy_from_slice(i, z, 0, 32)
+        i += 32
+    }
+    while xs.len() - i >= 8 {
+        let a = std.simd.f32x8.load_slice(xs, i)
+        std.simd.f32x8.store_slice(one / a, mut z, 0)
+        out.items.copy_from_slice(i, z, 0, 8)
+        i += 8
+    }
+    while i < xs.len() {
+        out.push(1.0f32 / xs[i])
+        i += 1
+    }
+    out
+}
+
+priv fn map_power_special<T: Element + Copy + std.Storable>(xs: [T], reciprocal: bool) -> Vec<T> {
+    match Element.values<T>(xs) {
+        .Double(x) => Element.release<T>(Element.hold<f64>(if reciprocal { map_reciprocal_f64(x) } else { map_square_f64(x) })),
+        .Single(x) => Element.release<T>(Element.hold<f32>(if reciprocal { map_reciprocal_f32(x) } else { map_square_f32(x) })),
+    }
+}
+
+priv fn power_special<T: Element + Copy + std.Storable>(v: View<T>, reciprocal: bool) -> Tensor<T> {
+    let data = if v.as_slice() is .Some(xs) {
+        map_power_special(xs, reciprocal)
+    } else {
+        let dense = v.to_tensor()
+        map_power_special(dense.as_slice(), reciprocal)
+    }
+    Tensor { data, dims: v.shape().to_vec() }
+}
+
 priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Tensor<T> {
     let single = Element.size<T>() == 4
     match op {
@@ -48,7 +167,12 @@ priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Te
         .Cos => return curve_or_single(v, Trig { cosine: true }),
         .Tan => return curve(v, Tan { single }),
         .Log1p => return curve(v, Log1p { single }),
-        .Pow { exponent } => return curve(v, power(exponent, single)),
+        .Pow { exponent } => {
+            if exponent == 2.0 { return power_special(v, false) }
+            if exponent == 1.0 { return v.to_tensor() }
+            if exponent == -1.0 { return power_special(v, true) }
+            return curve(v, power(exponent, single))
+        },
         _ => {}
     }
     let data = Vec.with_capacity<T>(v.len())
