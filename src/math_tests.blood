@@ -146,3 +146,110 @@ test "rounding and sign preserve signed zero and support reversed and empty view
     assert bv.sign().get([1])?.to_bits() == 0
     assert bv.sign().get([2])? == 1.0
 }
+
+priv fn check_pow_special_bits<T: Element + Copy + std.Storable>(v: View<T>) {
+    let p2 = v.pow(Element.narrow<T>(2.0))
+    let p1 = v.pow(Element.narrow<T>(1.0))
+    let pm1 = v.pow(Element.narrow<T>(-1.0))
+    assert std.slice.eq(p2.shape(), v.shape())
+    assert std.slice.eq(p1.shape(), v.shape())
+    assert std.slice.eq(pm1.shape(), v.shape())
+    for i in 0..v.len() {
+        let x = flat(v, i)
+        let x_bits = Element.wide<T>(x).to_bits()
+        let y2 = Element.wide<T>(p2.as_slice()[i])
+        let y1 = Element.wide<T>(p1.as_slice()[i])
+        let ym1 = Element.wide<T>(pm1.as_slice()[i])
+        if Element.size<T>() == 4 {
+            let s = Element.narrow<f32>(Element.wide<T>(x))
+            let w2 = (s * s).to_bits()
+            let wm1 = (1.0f32 / s).to_bits()
+            let g2 = Element.narrow<f32>(y2)
+            let g1 = Element.narrow<f32>(y1)
+            let gm1 = Element.narrow<f32>(ym1)
+            if s.is_nan() {
+                assert g2.is_nan()
+                assert g1.is_nan()
+                assert gm1.is_nan()
+            } else {
+                assert g2.to_bits() == w2
+                assert g1.to_bits() == s.to_bits()
+                assert gm1.to_bits() == wm1
+            }
+        } else {
+            let d = Element.wide<T>(x)
+            if d.is_nan() {
+                assert y2.is_nan()
+                assert y1.is_nan()
+                assert ym1.is_nan()
+            } else {
+                assert y2.to_bits() == (d * d).to_bits()
+                assert y1.to_bits() == x_bits
+                assert ym1.to_bits() == (1.0 / d).to_bits()
+            }
+        }
+    }
+}
+
+test "pow 2, 1 and -1 match square, copy and reciprocal bit for bit across lengths and layouts" {
+    let edges: [f64; 24] = [
+        0.0, -0.0, 1.0, -1.0, 2.0, -2.0, 0.5, -0.5, 3.0, -3.0,
+        1.0e-160, -1.0e-160, 1.0e154, -1.0e154, 1.3407807929942597e154,
+        2.2250738585072014e-308, 4.9e-324, -4.9e-324,
+        1.7976931348623157e308, -1.7976931348623157e308,
+        std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.NAN, 1.2345678901234567,
+    ]
+    // Check every length from 0 through 36 to cover 32-lane, 16-lane, 8-lane, 4-lane and tail paths.
+    for n in 0..37u64 {
+        let xs = Vec.with_capacity<f64>(n)
+        for i in 0..n { xs.push(edges[i % 24]) }
+        let a = Tensor.from_vec<f64>([n], move xs)?
+        check_pow_special_bits(a.view())
+        let b = a.view().convert<f64, f32>()
+        check_pow_special_bits(b.view())
+    }
+    // Check f32 overflow, underflow, subnormal and signed zero boundaries explicitly.
+    let f32_edges = Tensor.from_vec<f32>([12], [
+        0.0f32, -0.0f32, 1.8446743e19f32, -1.8446743e19f32,
+        1.8446745e19f32, 1.0842022e-19f32, 1.4012985e-45f32, -1.4012985e-45f32,
+        3.4028235e38f32, std.f32.INFINITY, std.f32.NEG_INFINITY, std.f32.NAN,
+    ])?
+    check_pow_special_bits(f32_edges.view())
+    // Check empty, scalar, offset, reversed, strided, transposed and singleton-stride views.
+    assert Tensor.zeros<f64>([0, 3])?.view().pow(2.0).shape().to_vec() == [0, 3]
+    assert Tensor.zeros<f32>([0, 3])?.view().pow(-1.0).shape().to_vec() == [0, 3]
+    assert Tensor.scalar<f64>(-0.0).view().pow(1.0).get([])?.to_bits() == std.f64.SIGN
+    assert Tensor.scalar<f64>(-0.0).view().pow(2.0).get([])?.to_bits() == 0
+    assert Tensor.scalar<f64>(-0.0).view().pow(-1.0).get([])? == std.f64.NEG_INFINITY
+    let payload = std.f64.from_bits(0x7ff8000000000042)
+    assert Tensor.scalar<f64>(payload).view().pow(1.0).get([])?.to_bits() == payload.to_bits()
+    let mat = Tensor.from_vec<f64>([3, 4], [
+        0.0, -0.0, 1.5, -2.5,
+        3.0, -4.0, 0.25, 1.0e155,
+        std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.NAN, 4.9e-324,
+    ])?
+    check_pow_special_bits(mat.view().transpose()?)
+    check_pow_special_bits(mat.view().slice(0, Slice { start: .Some(1) })?)
+    check_pow_special_bits(mat.view().slice(1, Slice { step: -1 })?)
+    check_pow_special_bits(mat.view().slice(1, Slice { step: 2 })?)
+    check_pow_special_bits(mat.view().expand_dims(0)?.slice(0, Slice { step: -1 })?)
+    let mat32 = mat.view().convert<f64, f32>()
+    check_pow_special_bits(mat32.view().transpose()?)
+    check_pow_special_bits(mat32.view().slice(1, Slice { step: -1 })?)
+    check_pow_special_bits(mat32.view().slice(1, Slice { step: 2 })?)
+}
+
+test "pow 2 matches x * x bit for bit on a generated normal sample" {
+    let rng = std.rand.seeded(40)
+    let n: u64 = 10000
+    let xs = Vec.with_capacity<f64>(n)
+    for i in 0..n { xs.push((rng.unit() - 0.5) * 200.0) }
+    let a = Tensor.from_vec<f64>([n], move xs)?
+    let p2 = a.view().pow(2.0)
+    let sq = a.view().mul(a.view())?
+    for i in 0..n { assert p2.as_slice()[i].to_bits() == sq.as_slice()[i].to_bits() }
+    let b = a.view().convert<f64, f32>()
+    let p2s = b.view().pow(2.0f32)
+    let sqs = b.view().mul(b.view())?
+    for i in 0..n { assert p2s.as_slice()[i].to_bits() == sqs.as_slice()[i].to_bits() }
+}
