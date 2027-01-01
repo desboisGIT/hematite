@@ -3638,6 +3638,13 @@ So it is 3, 12 and 100 times slower.
 - An exactly singular matrix with sizes that differ by more than a factor of 1e100 can now give large numbers and not `Singular`, when rounding leaves a small pivot in the second try.
 - Very small values can lose digits in elimination. With u = 5e-324, a block [3u, u; u, 3u] beside two values of 1e300 gives a determinant that is 12% too large. NumPy gives the same.
 
+## 2027-01-01 · Gamma draws with a large scale
+
+For alpha below 1 a draw includes a factor u^(1/alpha). With seed 7, alpha 0.001 and scale 1e300, that factor rounded to zero before
+scaling, giving zero instead of about 1.02525e-80. When the exponent is below -708 and the scale exceeds one, multiply each of the
+draw and scale by the square root of the factor before multiplying them together. Other lanes keep the original order and the random
+stream is unchanged.
+
 ## 2027-01-01 · Taking columns on a Ryzen 7 7700X
 
 For a unit stride with one element per position, take one slice of the row and

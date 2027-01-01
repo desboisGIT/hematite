@@ -254,3 +254,22 @@ test "every system gives the same bits" {
         5549138428362227712, 13455629786676199424, 12738431546017447936, 8329688985798443008, 9850942539070765562,
         693704738065414794, 10307250315855909815, 12767397824877363897, 15848646317774149096]
 }
+
+test "gamma applies a large scale before the small shape factor underflows" {
+    let rng = std.rand.seeded(7)
+    // The accepted draw has log(u) / alpha near -874.5. Combine that with log(scale) before exponentiating for the reference.
+    let x = Tensor.gamma<f64>([1], 0.001, 1.0e300, mut rng)?.get([0])?
+    assert (x / 1.0252501166501054e-80 - 1.0).abs() < 1.0e-12
+}
+
+test "scaled gamma draws keep their bits alone and in mixed lanes" (seed: u64, mut t: std.Tape) {
+    let a = std.rand.seeded(seed)
+    let b = std.rand.seeded(seed)
+    let n = 65 + t.pick(8)
+    let xs = Tensor.gamma<f64>([n], 0.001, 1.0e300, mut a)?
+    for x in xs.as_slice() {
+        let single = Tensor.gamma<f64>([1], 0.001, 1.0e300, mut b)?
+        assert x.to_bits() == single.as_slice()[0].to_bits()
+    }
+    assert a == b
+}
