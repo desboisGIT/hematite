@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Faster Fourier transforms on groups of lines. On an Apple M4, `rfft` on 128 f64 rows of length 1000 went from 211 to 146 µs and at 1009 from 1816 to 1451 µs. Some single lines took up to 5.1% longer. See [the measurements](docs/ENGINEERING.md#fourier-transforms-with-mixed-factors).
 - Faster: products with few columns, a matrix times a vector, arithmetic between an array and a row or a column, one number divided by an array, `hypot`, and `interp` with
   positions in order. Results keep their bits. [Twelve whole programs](benchmarks/programs/README.md) now take 0.77 times NumPy's time by the median on an Apple M4, and 1.32 before.
   One of them, a spectrogram, still takes twice NumPy's time.

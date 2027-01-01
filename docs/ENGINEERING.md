@@ -3425,3 +3425,73 @@ the whole mirrored spectrum and divided the norm by the length.
 The generated test compares each row with a separate transform, bit for bit.
 It includes negative steps, offsets, tails and independent inverse inputs.
 It caught a wrong root, a wrong inverse scale and a read from column zero in every block.
+
+## Fourier transforms with mixed factors
+
+On 128 rows at lengths 255, 1000 and 1009, `blood profile --release --sample --lines`
+attributed 44.5% of samples to four-lane operations. Loads in `prime_group` alone took 9.8%.
+Each packed bin now holds both parts of four lines for passes of 2, 3, 4 and 5.
+A final 7 or 17 reads a small table of roots in product order. For a large prime,
+the first and last chirp products happen while copying. The padding length stays the same.
+The general packed path uses two extra arrays of four lanes for input and output.
+It handles pass lengths from 64 to 4096. Leftover lines still use the original passes.
+
+Real rows with lengths divisible by eight from 64 through 1024 and factors up to five
+can go straight into packed bins. At 1000, packing after a copy took 209 µs for f64
+`rfft`. Packing directly took 152 µs in that trial. Moving the loop over roots outside
+the loop over bins at 255 took 110 µs against 101 before. I dropped that order.
+Sharing the mixed passes with short powers of two cost about 5% on the inverse at 1024.
+I kept the separate power-of-two passes. Pairing two real lines into one complex
+transform would mix their rounding errors. Odd lengths still do a full complex transform.
+
+### Time for 128 rows with mixed factors
+
+Microseconds on an Apple M4, one thread, Blood 0.0.30 and NumPy 2.6.0.
+[Program](../benchmarks/fourier.blood) and [comparison](../benchmarks/fourier.py).
+Median of three alternating runs per Blood build, each with 15 samples.
+NumPy used one run of 15 samples. Times include the plan and the result arrays.
+
+| Type | Length | rfft before | After | NumPy | irfft before | After | NumPy |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| f32 | 225 | 82.9 | 76.2 | 34.4 | 86.3 | 79.3 | 30.5 |
+| f32 | 255 | 103.2 | 96.5 | 58.3 | 106.3 | 99.8 | 44.0 |
+| f32 | 343 | 143.3 | 142.2 | 103.6 | 148.7 | 146.5 | 68.2 |
+| f32 | 600 | 123.9 | 86.3 | 99.3 | 120.7 | 84.2 | 79.1 |
+| f32 | 1000 | 212.6 | 148.3 | 183.2 | 207.2 | 146.1 | 134.3 |
+| f32 | 1009 | 1816.5 | 1440.7 | 1368.8 | 1836.1 | 1457.6 | 707.4 |
+| f64 | 225 | 81.5 | 75.5 | 27.8 | 84.3 | 79.1 | 42.7 |
+| f64 | 255 | 100.1 | 95.6 | 50.7 | 103.4 | 99.1 | 67.3 |
+| f64 | 343 | 140.5 | 140.5 | 82.1 | 145.7 | 145.7 | 109.0 |
+| f64 | 600 | 122.0 | 85.2 | 82.6 | 117.6 | 83.5 | 117.5 |
+| f64 | 1000 | 210.8 | 146.1 | 154.3 | 204.6 | 145.3 | 214.6 |
+| f64 | 1009 | 1816.3 | 1450.5 | 1367.1 | 1844.5 | 1461.8 | 1459.8 |
+
+At 1000 both forward types beat NumPy. The f32 inverse still took 9% longer.
+At 1009 both forward types and the f64 inverse were within 1.2 times NumPy.
+The f32 inverse took 2.06 times as long. At 225, 255 and 343 NumPy was faster
+in both directions. Three passes of seven at 343 still use the original code.
+
+For 128 f64 rows at 1009, `fft` went from 1811 to 1438 µs and `ifft` from 1812
+to 1445 µs. Down 128 columns they went from 1841 to 1473 and 1829 to 1484 µs.
+The largest increase for a matrix was 2.6% for f32 `ifft` down 128 columns at 1000.
+Single lines still use the same arithmetic but often took a little longer.
+The largest increase was 5.1% for f32 `irfft` at 1009, from 26.9 to 28.2 µs.
+Moving the choice of passes into a shared inline function did not help. In one pair
+of runs the single f32 inverse at 1009 took 28.7 µs against 27.0 before. I dropped it.
+
+### Accuracy for mixed factors
+
+The two builds gave identical bits for the first row of eight for `rfft` and `irfft`.
+The inverse inputs were independent. I checked both types at lengths 1 through 300,
+343, 600, 1000, 1009, 1024 and 1536. I compared up to 17 evenly spaced outputs per
+transform with direct sums at 70 decimal digits. The unit is the input norm times
+2^-24 or 2^-53. For the inverse I used the full mirrored spectrum and divided by n.
+
+| Type | rfft before | After | irfft before | After |
+|---|---:|---:|---:|---:|
+| f32 | 2.05 | 2.05 | 2.75 | 2.75 |
+| f64 | 8.20 | 8.20 | 12.06 | 12.06 |
+
+The generated tests compare all four calls with individual lines on both axes.
+They caught an incorrect sine sign, a wrong root stride and a missing factor of two
+in the inverse. I did not time stepped views, every length or other processors.
