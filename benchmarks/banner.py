@@ -13,7 +13,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-SIZE, BITS = 1024, 64
+SIZE, BITS = 1024, 32
 WIDTH, HEIGHT = 838, 206
 # Six columns by ten rows, like the other banners.
 FONT = {
@@ -71,7 +71,7 @@ svg,canvas {{ position:absolute; left:0; top:0 }} text {{ font:13px "SF Mono",ui
 <svg width="{WIDTH}" height="{HEIGHT}"><defs>{press}</defs>
 <g filter="url(#press)"><path fill="#e9e4da" d="{letters('FASTER', 26, 24, 232, 50)}"/>
 <path fill="#e25237" d="M26 86h232v68h-232z"/><path fill="#0b0a0a" d="{letters('MATH', 39, 95, 206, 50)}"/></g>
-<text x="26" y="181">f64, one thread, Apple M4</text><g id="t"></g></svg>
+<text x="26" y="181">f32, one thread, Apple M4</text><g id="t"></g></svg>
 <script>
 const rows = {data}, left = 356, wide = 400, top0 = 42, step = 34, dot = 2;
 const most = Math.max(...rows.flatMap(r => [r.hematite, r.numpy]));
@@ -114,10 +114,10 @@ svg {{ position:absolute; left:0; top:0 }} text {{ font:13px "SF Mono",ui-monosp
 .name {{ font-size:18px; fill:#e9e4da }}
 </style>
 <svg width="{WIDTH}" height="{HEIGHT}"><defs>{press}</defs>
-<g filter="url(#press)"><path fill="#e9e4da" d="{letters('2X RAW', 26, 24, 232, 50)}"/>
+<g filter="url(#press)"><path fill="#e9e4da" d="{letters('3X RAW', 26, 24, 232, 50)}"/>
 <path fill="#e25237" d="M26 86h232v68h-232z"/><path fill="#0b0a0a" d="{letters('BLOOD', 39, 95, 206, 50)}"/>{"".join(big)}</g>{"".join(names)}
 <text x="26" y="181">faster than a plain loop</text>
-<text x="{left}" y="181">f64, 1024 × 1024 values, one thread, Apple M4</text></svg>"""
+<text x="{left}" y="181">f32, 1024 × 1024 values, one thread, Apple M4</text></svg>"""
 
 
 def main():

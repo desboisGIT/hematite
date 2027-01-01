@@ -467,3 +467,65 @@ test "ordinary columns take the wide path" {
     assert sixteen_columns(x.view(), g, .Sum, 0) is .Some(_) && sixteen_spreads(x.view(), g, 0, true, 0) is .Some(_)
     assert single_columns<f32>(y.as_slice(), g, 0, 50.0) is .Some(_) && single_spreads<f32>(y.as_slice(), g, 0, 49.0, false) is .Some(_)
 }
+
+priv fn extreme_bits<T: Element + Copy + std.Storable>(x: T, y: T) -> bool {
+    match (Element.values<T>([x]), Element.values<T>([y])) {
+        (.Double(a), .Double(b)) => a[0].to_bits() == b[0].to_bits(),
+        (.Single(a), .Single(b)) => a[0].to_bits() == b[0].to_bits(),
+        _ => false,
+    }
+}
+
+// Keep the old f64 scalar path as the reference, including its NaN bits.
+priv fn check_reduced_bits<T: Element + Copy + std.Storable>(v: View<T>) fails { Error } {
+    for op in [Reduction.Min, Reduction.Max] {
+        assert extreme_bits(v.reduce(op)?, Element.narrow<T>(in_order(v, op)))
+        for axis in 0..v.rank() {
+            let g = groups(v, axis.to_i64(), .Drop)?
+            let out = v.reduce_axis(axis.to_i64(), op)?
+            for j in 0..g.count {
+                let s = group_at(g, v, j)
+                assert extreme_bits(out.as_slice()[j], Element.narrow<T>(stripe(v.data, op, s.base, s.stride, s.size)))
+            }
+        }
+    }
+}
+
+priv fn generated_extrema<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let inf = std.f64.INFINITY
+    let nan = std.f64.from_bits(0xfff8123456789abc)
+    for length in 1..37u64 {
+        let n = if length <= 33 { length } else { length * 3 + t.pick(13) }
+        let xs = Vec.with_capacity<T>(n)
+        for i in 0..n { xs.push(Element.narrow<T>(t.pick(201).to_f64() - 100.0)) }
+        check_reduced_bits(View.from_slice<T>([n], xs)?)?
+        for i in 0..n {
+            let old = Element.wide<T>(xs[i])
+            xs[i] = Element.narrow<T>(nan)
+            check_reduced_bits(View.from_slice<T>([n], xs)?)?
+            xs[i] = Element.narrow<T>(old)
+        }
+        let finite = Vec.with_capacity<T>(3 * n)
+        for i in 0..3 * n { finite.push(Element.narrow<T>(t.pick(201).to_f64() - 100.0)) }
+        check_reduced_bits(View.from_slice<T>([3, n], finite)?)?
+        let values = [0.0f64, -0.0, inf, -inf, nan, std.f64.NAN]
+        let data = Vec.with_capacity<T>(6 * n)
+        for i in 0..6 {
+            for j in 0..n { data.push(Element.narrow<T>(values[(j + i) % (i + 1)])) }
+        }
+        let v = View.from_slice<T>([6, n], data)?
+        check_reduced_bits(v)?
+        check_reduced_bits(v.transpose()?)?
+        if n > 1 { check_reduced_bits(v.slice(1, Slice { start: .Some(1) })?)? }
+        check_reduced_bits(v.slice(0, Slice { step: -1 })?)?
+        check_reduced_bits(v.slice(1, Slice { step: -1 })?)?
+        check_reduced_bits(v.slice(1, Slice { step: 2 })?)?
+        check_reduced_bits(v.select(0, 1)?.broadcast_to([5, n])?)?
+        check_reduced_bits(View.from_slice<T>([2, 3, n], data)?)?
+    }
+}
+
+test "extrema keep scalar bits at every vector boundary and NaN position" (seed: u64, mut t: std.Tape) {
+    generated_extrema<f32>(mut t)?
+    generated_extrema<f64>(mut t)?
+}

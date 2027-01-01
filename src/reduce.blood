@@ -216,8 +216,13 @@ priv fn lane_range<T: Element + Copy + std.Storable, M: Term + Copy>(v: View<T>,
 // One value after the other.
 @inline(always)
 priv fn in_order<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction) -> f64 {
-    if v.is_contiguous() { return stripe(v.data, op, v.layout.base, 1, v.len()) }
     let s = initial(op)
+    if v.is_contiguous() {
+        let start = v.layout.base.to_u64()
+        let xs = v.data[start..start + v.len()]
+        for x in xs { accumulate(mut s, op, Element.wide<T>(x)) }
+        return finish(s, op, xs.len())
+    }
     let width = v.shape()[v.rank() - 1]
     for i in 0..v.len() / width {
         let r = row_in_order(v, i)
@@ -238,12 +243,132 @@ priv fn total_sum<T: Element + Copy + std.Storable>(v: View<T>) -> f64 {
     if v.len() < FEW { in_order(v, .Sum) } else { many_sum(v) }
 }
 
-priv fn reduce_all<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction) -> f64 {
-    match op {
-        .Sum => total_sum(v),
-        .Mean => total_sum(v) / v.len().to_f64(),
-        .Min | .Max => in_order(v, op),
+// Four vectors cover either consecutive chunks of a row or neighbouring columns.
+// SIMD min and max select their second argument on unordered comparisons and ties.
+// Fusing x*x + infinity keeps +infinity for every number, even either infinity.
+// A NaN makes the lane stay NaN. Only a zero needs a second look for its sign.
+@inline(always)
+priv fn extreme_tile_f64(xs: [f64], base: i64, stride: i64, count: u64, largest: bool) -> [simd<f64, 4>; 4] {
+    let start = std.simd.f64x4.splat(if largest { std.f64.NEG_INFINITY } else { std.f64.INFINITY })
+    let best = [start; 4]
+    let seen = [std.simd.f64x4.splat(std.f64.INFINITY); 4]
+    for i in 0..count {
+        let at = (base + stride * i.to_i64()).to_u64()
+        let part = xs[at..at + 16]
+        for k in 0..4 {
+            let x = std.simd.f64x4.load_slice(part, 4 * k)
+            seen[k] = std.simd.f64x4.fma(x, x, seen[k])
+            best[k] = if largest { std.simd.f64x4.max(x, best[k]) } else { std.simd.f64x4.min(x, best[k]) }
+        }
     }
+    for k in 0..4 { best[k] = std.simd.f64x4.select(seen[k] == seen[k], best[k], std.simd.f64x4.splat(std.f64.NAN)) }
+    best
+}
+
+@inline(always)
+priv fn row_extreme_f64(xs: [f64], largest: bool) -> f64 {
+    let n = xs.len() / 16
+    let best = extreme_tile_f64(xs, 0, 16, n, largest)
+    let valid = (best[0] == best[0]) & (best[1] == best[1]) & (best[2] == best[2]) & (best[3] == best[3])
+    if !std.simd.boolx4.all(valid) { return std.f64.NAN }
+    let op = if largest { Reduction.Max } else { Reduction.Min }
+    let left = beyond(best[0], best[1], op)
+    let right = beyond(best[2], best[3], op)
+    let all = beyond(left, right, op)
+    let out = if largest { std.simd.f64x4.reduce_max(all) } else { std.simd.f64x4.reduce_min(all) }
+    if out == 0.0 { return ordered_extreme(xs, 0, 1, xs.len(), largest) }
+    for i in n * 16..xs.len() { out = extreme_of(out, xs[i], largest) }
+    out
+}
+
+priv fn columns_f64(xs: [f64], base: i64, g: Groups, largest: bool, mut out: Vec<f64>) {
+    while g.count - out.len() >= 16 {
+        let at = base + out.len().to_i64()
+        let best = extreme_tile_f64(xs, at, g.stride, g.size, largest)
+        for k in 0..4 {
+            for x in std.simd.f64x4.to_array(best[k]) {
+                if x == 0.0 {
+                    out.push(ordered_extreme(xs, base + out.len().to_i64(), g.stride, g.size, largest))
+                } else { out.push(x) }
+            }
+        }
+    }
+}
+
+@inline(always)
+priv fn extreme_tile_f32(xs: [f32], base: i64, stride: i64, count: u64, largest: bool) -> [simd<f32, 8>; 4] {
+    let start = std.simd.f32x8.splat(if largest { std.f32.NEG_INFINITY } else { std.f32.INFINITY })
+    let best = [start; 4]
+    let seen = [std.simd.f32x8.splat(std.f32.INFINITY); 4]
+    for i in 0..count {
+        let at = (base + stride * i.to_i64()).to_u64()
+        let part = xs[at..at + 32]
+        for k in 0..4 {
+            let x = std.simd.f32x8.load_slice(part, 8 * k)
+            seen[k] = std.simd.f32x8.fma(x, x, seen[k])
+            best[k] = if largest { std.simd.f32x8.max(x, best[k]) } else { std.simd.f32x8.min(x, best[k]) }
+        }
+    }
+    for k in 0..4 { best[k] = std.simd.f32x8.select(seen[k] == seen[k], best[k], std.simd.f32x8.splat(std.f32.NAN)) }
+    best
+}
+
+@inline(always)
+priv fn row_extreme_f32(xs: [f32], largest: bool) -> f32 {
+    let n = xs.len() / 32
+    let best = extreme_tile_f32(xs, 0, 32, n, largest)
+    let valid = (best[0] == best[0]) & (best[1] == best[1]) & (best[2] == best[2]) & (best[3] == best[3])
+    if !std.simd.boolx8.all(valid) { return std.f32.NAN }
+    let op = if largest { Reduction.Max } else { Reduction.Min }
+    let left = beyond_single(best[0], best[1], op)
+    let right = beyond_single(best[2], best[3], op)
+    let all = beyond_single(left, right, op)
+    let out = if largest { std.simd.f32x8.reduce_max(all) } else { std.simd.f32x8.reduce_min(all) }
+    if out == 0.0 { return ordered_extreme(xs, 0, 1, xs.len(), largest) }
+    for i in n * 32..xs.len() { out = extreme_of(out, xs[i], largest) }
+    out
+}
+
+priv fn columns_f32(xs: [f32], base: i64, g: Groups, largest: bool, mut out: Vec<f32>) {
+    while g.count - out.len() >= 32 {
+        let at = base + out.len().to_i64()
+        let best = extreme_tile_f32(xs, at, g.stride, g.size, largest)
+        for k in 0..4 {
+            for x in std.simd.f32x8.to_array(best[k]) {
+                if x == 0.0 {
+                    out.push(ordered_extreme(xs, base + out.len().to_i64(), g.stride, g.size, largest))
+                } else { out.push(x) }
+            }
+        }
+    }
+}
+
+priv fn ordered_extreme<T: Element + Copy + std.Storable>(xs: [T], base: i64, stride: i64, count: u64, largest: bool) -> T {
+    // Canonicalize a NaN even for a group of one.
+    let best = extreme_of(xs[base.to_u64()], xs[base.to_u64()], largest)
+    for i in 1..count { best = extreme_of(best, xs[(base + i.to_i64() * stride).to_u64()], largest) }
+    best
+}
+
+priv fn group_extreme<T: Element + Copy + std.Storable>(xs: [T], base: i64, stride: i64, count: u64, largest: bool) -> T {
+    if stride == 1 && count >= 128 / Element.size<T>() {
+        let start = base.to_u64()
+        return Element.extremum<T>(xs[start..start + count], largest)
+    }
+    ordered_extreme(xs, base, stride, count, largest)
+}
+
+@inline(never)
+priv fn all_extreme<T: Element + Copy + std.Storable>(v: View<T>, largest: bool) -> T {
+    if v.is_contiguous() { return group_extreme(v.data, v.layout.base, 1, v.len(), largest) }
+    let width = v.shape()[v.rank() - 1]
+    let first = row_in_order(v, 0)
+    let best = group_extreme(first.data, first.base, first.step, width, largest)
+    for i in 1..v.len() / width {
+        let r = row_in_order(v, i)
+        best = extreme_of(best, group_extreme(r.data, r.base, r.step, width, largest), largest)
+    }
+    best
 }
 
 /// Sum of all values, added in 16 lanes by logical position. Every layout of the same values gives the same bits.
@@ -253,7 +378,11 @@ pub fn View.sum<T: Element + Copy + std.Storable>(v: View<T>) -> T { Element.nar
 /// One value across every axis. The mean is sum() before rounding, divided by the count. Extrema propagate NaN and order -0 before +0.
 pub fn View.reduce<T: Element + Copy + std.Storable>(v: View<T>, op: Reduction) -> T fails { Error } {
     if op != .Sum && v.is_empty() { fail .EmptyReduction }
-    Element.narrow<T>(reduce_all(v, op))
+    match op {
+        .Sum => v.sum(),
+        .Mean => Element.narrow<T>(total_sum(v) / v.len().to_f64()),
+        .Min | .Max => all_extreme(v, op == .Max),
+    }
 }
 
 // Logical reduction groups in output order. A kept axis has extent one,
@@ -434,8 +563,27 @@ pub fn View.reduce_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64,
     let g = groups(v, axis, dims)?
     if op != .Sum && g.size == 0 && g.count != 0 { fail .EmptyReduction }
     let data = Vec.with_capacity<T>(g.count)
-    if adjacent_columns(v, g, axis) && (op == .Sum || op == .Mean) {
+    if op == .Min || op == .Max {
+        let largest = op == .Max
+        // In a dense stack, flatten all axes after the first into columns.
+        if adjacent_columns(v, g, axis) || (v.rank() > 2 && (axis == 0 || axis == -v.rank().to_i64()) && v.is_contiguous()) {
+            let buffer = Element.hold<T>(move data)
+            match Element.values<T>(v.data) {
+                .Double(xs) => columns_f64(xs, v.layout.base, g, largest, mut buffer.double),
+                .Single(xs) => columns_f32(xs, v.layout.base, g, largest, mut buffer.single),
+            }
+            data = Element.release<T>(move buffer)
+        }
+        for j in data.len()..g.count {
+            let s = group_at(g, v, j)
+            data.push(group_extreme(v.data, s.base, s.stride, s.size, largest))
+        }
+        return Tensor { data, dims: g.shape }
+    }
+    if adjacent_columns(v, g, axis) {
         column_sums(v, g, op, mut data)
+    } else if dense_rows(v, g, axis) {
+        last_row_sums(v, g, op, mut data)
     }
     for j in data.len()..g.count {
         let s = group_at(g, v, j)

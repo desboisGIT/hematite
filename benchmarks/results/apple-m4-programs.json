@@ -15,86 +15,86 @@
   },
   "blood": "blood 0.0.30 (#76630ce8, store vintage #0a10e4f8)",
   "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
-  "revision": "907c5cbfa5a057eda43bf1f0654ae9371374ea24",
+  "revision": "78318d022337291e45a9b27abc487aa883a7d77a",
   "dirty": false
  },
  "load": [
-  1.77197265625,
-  1.83447265625,
-  2.24267578125
+  2.54248046875,
+  3.369140625,
+  3.59423828125
  ],
  "programs": [
   {
    "program": "spectrogram",
-   "hematite_us": 233.542,
-   "numpy_us": 114.584,
-   "ratio": 2.0381728688123997
+   "hematite_us": 125.916,
+   "numpy_us": 115.25,
+   "ratio": 1.0925466377440347
   },
   {
    "program": "resample",
-   "hematite_us": 66.875,
-   "numpy_us": 145.4795,
-   "ratio": 0.45968675999023917
+   "hematite_us": 66.667,
+   "numpy_us": 156.583,
+   "ratio": 0.4257614172675195
   },
   {
    "program": "components",
-   "hematite_us": 83.583,
-   "numpy_us": 58.292,
-   "ratio": 1.4338674260618953
+   "hematite_us": 52.334,
+   "numpy_us": 52.291,
+   "ratio": 1.000822321240749
   },
   {
    "program": "logistic",
-   "hematite_us": 334.959,
-   "numpy_us": 869.875,
-   "ratio": 0.38506567035493605
+   "hematite_us": 343.25,
+   "numpy_us": 840.229,
+   "ratio": 0.4085195821615297
   },
   {
    "program": "eliminate",
-   "hematite_us": 80.875,
-   "numpy_us": 364.583,
-   "ratio": 0.2218287742434507
+   "hematite_us": 61.375,
+   "numpy_us": 362.791,
+   "ratio": 0.1691745385083974
   },
   {
    "program": "ratings",
-   "hematite_us": 563.0,
-   "numpy_us": 554.042,
-   "ratio": 1.0161684493233365
+   "hematite_us": 551.083,
+   "numpy_us": 526.083,
+   "ratio": 1.0475210185465031
   },
   {
    "program": "options",
-   "hematite_us": 3086.792,
-   "numpy_us": 2782.396,
-   "ratio": 1.109400674814081
+   "hematite_us": 2954.604,
+   "numpy_us": 2492.2705,
+   "ratio": 1.1855069503892133
   },
   {
    "program": "edges",
-   "hematite_us": 270.9795,
-   "numpy_us": 280.0,
-   "ratio": 0.9677839285714285
+   "hematite_us": 266.959,
+   "numpy_us": 285.666,
+   "ratio": 0.9345144329391667
   },
   {
    "program": "nearest",
-   "hematite_us": 93.125,
-   "numpy_us": 97.959,
-   "ratio": 0.950652824140712
+   "hematite_us": 85.292,
+   "numpy_us": 97.708,
+   "ratio": 0.8729274982601221
   },
   {
    "program": "clusters",
-   "hematite_us": 876.0,
-   "numpy_us": 1511.875,
-   "ratio": 0.5794129805704836
+   "hematite_us": 854.209,
+   "numpy_us": 1514.792,
+   "ratio": 0.5639117449788486
   },
   {
    "program": "chain",
-   "hematite_us": 8.625,
-   "numpy_us": 26.75,
-   "ratio": 0.32242990654205606
+   "hematite_us": 6.417,
+   "numpy_us": 25.666,
+   "ratio": 0.25001948102548116
   },
   {
    "program": "kalman",
-   "hematite_us": 2.792,
-   "numpy_us": 123.667,
-   "ratio": 0.022576758553211444
+   "hematite_us": 2.833,
+   "numpy_us": 123.75,
+   "ratio": 0.022892929292929295
   }
  ]
 }

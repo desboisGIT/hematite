@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.6.0 · DATE
+## v0.6.0 · Faster than NumPy in most of our test programs
 
 ### Before you upgrade
 
@@ -25,8 +25,9 @@
 
 ### Faster
 
-- On an Apple M4, [twelve programs](benchmarks/programs/README.md) took PROGRAMS times NumPy's time at the median, down from 1.32.
-- SPEEDTASKS
+- On an Apple M4, [twelve programs](benchmarks/programs/README.md) took 0.72 times NumPy's time at the median, down from 1.32. On an AMD EPYC server they took 0.57 times.
+- On 1024 × 1024 f64 values on the M4, `compare` went from 4,461 to 161 µs, `where` from 4,192 to 236, `concatenate` from 4,507 to 339, `fill` from 1,440 to 113, the largest value from 932 to 105,
+  `abs` from 1,044 to 139, sums of rows from 709 to 273 and their deviations from 4,491 to 1,099. `stack`, `assign`, `sqrt` and `clip` are faster too. All of them keep their bits.
 - On the M4, 512-row `eigen_symmetric` takes a third of the time and `svd` two fifths. `solve`, `inverse` and `cholesky` take three fifths to three quarters. See [the measurements](benchmarks/README.md#equations-and-factorizations-against-numpy).
 - `take` of columns, `argmax_axis` along rows, `expm1`, `pow`, `log1p`, `tan`, `hypot` and the f32 versions of `exp`, `log`, `sin` and `cos` are faster too. [The log](docs/ENGINEERING.md) has every number.
 - Views with up to four axes store their shape and strides inline. Large [reductions](examples/reductions.blood) can use several threads.

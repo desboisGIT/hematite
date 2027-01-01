@@ -89,12 +89,8 @@ priv fn target<T: Element + Copy + std.Storable>(t: Tensor<T>, slices: [Slice]) 
     if slices.len() > t.rank() { fail .Rank { expected: t.rank(), actual: slices.len() } }
     let v = t.view()
     if slices.len() == 1 { return v.slice(0, slices[0])?.layout.clone() }
-    let layout = v.layout.clone()
-    for i in 0..slices.len() {
-        let one = View { data: v.data, layout: layout.clone() }.slice(i.to_i64(), slices[i])?
-        layout = one.layout.clone()
-    }
-    layout
+    for i in 0..slices.len() { v = v.slice(i.to_i64(), slices[i])? }
+    v.layout.clone()
 }
 
 /// Overwrite a slice of the tensor. The source broadcasts to the shape of the
@@ -110,14 +106,55 @@ pub fn Tensor.assign<T: Element + Copy + std.Storable>(mut t: Tensor<T>, slices:
         t.data.items.copy_from_slice(to.base.to_u64(), source.data, source.layout.base.to_u64(), to.count)
         return
     }
-    for i in 0..to.count {
-        let from = offset_at(source.layout.base, Axes.view_of(to.dims), Axes.view_of(steps), i).to_u64()
-        t.data[offset_at(to.base, Axes.view_of(to.dims), Axes.view_of(to.steps), i).to_u64()] = source.data[from]
+    let last = row_axis(shape)
+    let width = shape[last]
+    let dst = Axes.view_of(to.steps)
+    let src = Axes.view_of(steps)
+    for i in 0..to.count / width {
+        let from = offset_at(source.layout.base, shape[0..last], src, i)
+        let base = offset_at(to.base, shape[0..last], dst, i)
+        if dst[last] == 1 && src[last] == 1 {
+            t.data.items.copy_from_slice(base.to_u64(), source.data, from.to_u64(), width)
+        } else if src[last] == 0 {
+            fill_row(mut t.data, base, dst[last], width, source.data[from.to_u64()])
+        } else {
+            for j in 0..width {
+                t.data[(base + dst[last] * j.to_i64()).to_u64()] = source.data[(from + src[last] * j.to_i64()).to_u64()]
+            }
+        }
+    }
+}
+
+// A column is one strided row. Scalars and all-singleton shapes are already dense.
+priv fn row_axis(shape: [u64]) -> u64 {
+    let last = shape.len() - 1
+    while shape[last] == 1 { last -= 1 }
+    last
+}
+
+priv fn fill_row<T: Element + Copy + std.Storable>(mut data: Vec<T>, base: i64, step: i64, width: u64, value: T) {
+    if step == 1 || step == -1 {
+        let start = if step == 1 { base.to_u64() } else { base.to_u64() + 1 - width }
+        std.slice.fill(mut data[start..start + width], value)
+    } else {
+        for j in 0..width { data[(base + step * j.to_i64()).to_u64()] = value }
     }
 }
 
 /// Set every element of a slice to one value.
 pub fn Tensor.fill<T: Element + Copy + std.Storable>(mut t: Tensor<T>, slices: [Slice], value: T) fails { Error } {
     let to = target(t, slices)?
-    for i in 0..to.count { t.data[offset_at(to.base, Axes.view_of(to.dims), Axes.view_of(to.steps), i).to_u64()] = value }
+    if to.count == 0 { return }
+    let shape = Axes.view_of(to.dims)
+    let steps = Axes.view_of(to.steps)
+    if dense_steps(shape, steps) {
+        fill_row(mut t.data, to.base, 1, to.count, value)
+        return
+    }
+    let last = row_axis(shape)
+    let width = shape[last]
+    for i in 0..to.count / width {
+        let base = offset_at(to.base, shape[0..last], steps, i)
+        fill_row(mut t.data, base, steps[last], width, value)
+    }
 }

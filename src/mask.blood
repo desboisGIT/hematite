@@ -88,23 +88,77 @@ pub fn View.is_finite<T: Element + Copy + std.Storable>(v: View<T>) -> Mask { cl
 /// True where a value is NaN.
 pub fn View.is_nan<T: Element + Copy + std.Storable>(v: View<T>) -> Mask { classify(v, false) }
 
+@inline(always)
+priv fn compare_pair<T: Element + Copy + std.Storable>(a: T, op: Comparison, b: T) -> bool {
+    let x = Element.wide<T>(a)
+    let y = Element.wide<T>(b)
+    match op {
+        .Eq => x == y,
+        .Ne => x != y,
+        .Lt => x < y,
+        .Le => x <= y,
+        .Gt => x > y,
+        .Ge => x >= y,
+    }
+}
+
+// Specialize both dense loops for each comparison so the compiler can vectorize them.
+@inline(always)
+priv fn compare_dense<T: Element + Copy + std.Storable>(a: [T], op: Comparison, y: Row<T>, mut dst: [bool]) {
+    if y.step == 0 {
+        let b = scalar(y, 0)
+        for i in 0..dst.len() { dst[i] = compare_pair(a[i], op, b) }
+    } else {
+        let b = y.data[y.base.to_u64()..][0..dst.len()]
+        for i in 0..dst.len() { dst[i] = compare_pair(a[i], op, b[i]) }
+    }
+}
+
+priv fn compare_row<T: Element + Copy + std.Storable>(x: Row<T>, op: Comparison, y: Row<T>, mut dst: [bool]) {
+    if x.step == 0 && y.step == 1 {
+        let flipped = match op {
+            .Eq => Comparison.Eq, .Ne => Comparison.Ne,
+            .Lt => Comparison.Gt, .Le => Comparison.Ge,
+            .Gt => Comparison.Lt, .Ge => Comparison.Le,
+        }
+        compare_row(y, flipped, x, mut dst)
+    } else if x.step == 1 && (y.step == 1 || y.step == 0) {
+        let a = x.data[x.base.to_u64()..][0..dst.len()]
+        match op {
+            .Eq => compare_dense(a, .Eq, y, mut dst),
+            .Ne => compare_dense(a, .Ne, y, mut dst),
+            .Lt => compare_dense(a, .Lt, y, mut dst),
+            .Le => compare_dense(a, .Le, y, mut dst),
+            .Gt => compare_dense(a, .Gt, y, mut dst),
+            .Ge => compare_dense(a, .Ge, y, mut dst),
+        }
+    } else {
+        for i in 0..dst.len() { dst[i] = compare_pair(scalar(x, i), op, scalar(y, i)) }
+    }
+}
+
+// A single value repeats across the whole output. Otherwise the view must be contiguous.
+priv fn mask_operand<T: Element + Copy + std.Storable>(v: View<T>, repeat: bool) -> Row<T> {
+    Row { data: v.data, base: v.layout.base, step: if repeat { 0i64 } else { 1 } }
+}
+
 /// Broadcast both inputs. NaN compares unequal, even to itself.
 pub fn View.compare<T: Element + Copy + std.Storable>(a: View<T>, op: Comparison, b: View<T>) -> Mask fails { Error } {
     let dims = broadcast_shape(a.shape(), b.shape())?
     let x = a.broadcast_to(dims)?
     let y = b.broadcast_to(dims)?
-    let data = Vec.with_capacity<bool>(x.len())
-    for i in 0..x.len() {
-        let left = Element.wide<T>(flat(x, i))
-        let right = Element.wide<T>(flat(y, i))
-        data.push(match op {
-            .Eq => left == right,
-            .Ne => left != right,
-            .Lt => left < right,
-            .Le => left <= right,
-            .Gt => left > right,
-            .Ge => left >= right,
-        })
+    let data = Vec.filled(x.len(), false)
+    if x.len() > 0 {
+        if (a.len() == 1 || x.is_contiguous()) && (b.len() == 1 || y.is_contiguous()) {
+            let p = mask_operand(x, a.len() == 1)
+            let q = mask_operand(y, b.len() == 1)
+            compare_row(p, op, q, mut data.view_of_mut())
+        } else {
+            let width = dims[dims.len() - 1]
+            for r in 0..x.len() / width {
+                compare_row(logical_row(x, r), op, logical_row(y, r), mut data.slice_mut(r * width, r * width + width))
+            }
+        }
     }
     Mask { dims, data }
 }
@@ -147,6 +201,73 @@ pub fn View.allclose<T: Element + Copy + std.Storable>(
     true
 }
 
+// Read both inputs in full blocks before selecting. A conditional load per value
+// leaves a branch in the inner loop, particularly when one side is a scalar.
+@inline(always)
+priv fn where_dense<T: Element + Copy + std.Storable>(
+    mask: [bool], x: Row<T>, y: Row<T>, repeat_x: bool, repeat_y: bool, mut out: Vec<T>
+) {
+    let a: [T; 16] = [scalar(x, 0); 16]
+    let b: [T; 16] = [scalar(y, 0); 16]
+    let i: u64 = 0
+    while mask.len() - i >= 16 {
+        let flags = mask[i..i + 16]
+        if !repeat_x {
+            let at = x.base.to_u64() + i
+            let values = x.data[at..at + 16]
+            for j in 0..16u64 { a[j] = values[j] }
+        }
+        if !repeat_y {
+            let at = y.base.to_u64() + i
+            let values = y.data[at..at + 16]
+            for j in 0..16u64 { b[j] = values[j] }
+        }
+        let z: [T; 16] = [a[0]; 16]
+        for j in 0..16u64 { z[j] = if flags[j] { a[j] } else { b[j] } }
+        out.items.copy_from_slice(out.len(), z, 0, 16)
+        i += 16
+    }
+    while i < mask.len() {
+        out.push(if mask[i] { scalar(x, i) } else { scalar(y, i) })
+        i += 1
+    }
+}
+
+priv fn where_row<T: Element + Copy + std.Storable>(mask: [bool], x: Row<T>, y: Row<T>, width: u64, mut out: Vec<T>) {
+    if mask.len() == 1 {
+        append_row(mut out, if mask[0] { x } else { y }, width)
+    } else if x.step == 1 && y.step == 1 {
+        where_dense(mask, x, y, false, false, mut out)
+    } else if x.step == 1 && y.step == 0 {
+        where_dense(mask, x, y, false, true, mut out)
+    } else if x.step == 0 && y.step == 1 {
+        where_dense(mask, x, y, true, false, mut out)
+    } else {
+        for i in 0..width { out.push(if mask[i] { scalar(x, i) } else { scalar(y, i) }) }
+    }
+}
+
+priv fn where_rows<T: Element + Copy + std.Storable>(
+    m: Mask, strides: [i64], x: View<T>, y: View<T>, one_x: bool, one_y: bool, mut data: Vec<T>
+) {
+    let dims = x.shape()
+    if x.len() > 0 {
+        if m.len() == x.len() && (one_x || x.is_contiguous()) && (one_y || y.is_contiguous()) {
+            let p = mask_operand(x, one_x)
+            let q = mask_operand(y, one_y)
+            where_row(m.data, p, q, x.len(), mut data)
+        } else {
+            let last = dims.len() - 1
+            let width = dims[last]
+            let count = if strides[last] == 0 { 1u64 } else { width }
+            for r in 0..x.len() / width {
+                let at = offset_at(0, dims[0..last], strides, r).to_u64()
+                where_row(m.data[at..at + count], logical_row(x, r), logical_row(y, r), width, mut data)
+            }
+        }
+    }
+}
+
 /// Broadcast mask and both branches, copying the selected value bit for bit.
 pub fn Mask.where<T: Element + Copy + std.Storable>(m: Mask, yes: View<T>, no: View<T>) -> Tensor<T> fails { Error } {
     let both = broadcast_shape(yes.shape(), no.shape())?
@@ -156,9 +277,6 @@ pub fn Mask.where<T: Element + Copy + std.Storable>(m: Mask, yes: View<T>, no: V
     let layout = dense(m.dims, m.data.len())
     let steps = expand_steps(m.dims, Axes.view_of(layout.steps), dims)?
     let data = Vec.with_capacity<T>(x.len())
-    for i in 0..x.len() {
-        let at = offset_at(0, dims, Axes.view_of(steps), i).to_u64()
-        data.push(if m.data[at] { flat(x, i) } else { flat(y, i) })
-    }
+    where_rows(m, Axes.view_of(steps), x, y, yes.len() == 1, no.len() == 1, mut data)
     Tensor { dims, data }
 }

@@ -3785,3 +3785,128 @@ function is in the survey. Across 336 cases the median ratio was 0.99 and
 1.01 with the order reversed. Individual times varied by more than 5%.
 For example, taking rows of a 1024 square f64 matrix took twice as long in
 the first run and 0.98 times as long in the repeat.
+
+## 2027-01-02 · Compare and where by row (#36)
+
+Both operations now find each row once. Dense comparisons split by operator.
+Loading both values before a scalar selection still left a branch per value.
+Blocks of 16 gave NEON bit selects and cut f64 scalar `where` from 629 to 167 µs.
+
+Apple M4, one thread, Blood 0.0.30 release and NumPy 2.6.0. Median µs of
+14 samples at 1024 × 1024. We ran 9304d54, NumPy and the new build, then
+reversed the order. The scalar was a rank zero array. The mask repeated a row.
+
+| Operation | f32 before | After | NumPy | f64 before | After | NumPy |
+|---|---:|---:|---:|---:|---:|---:|
+| > array | 4458 | 84 | 233 | 4461 | 161 | 215 |
+| > scalar | 4468 | 50 | 185 | 4447 | 84 | 174 |
+| > row | 4461 | 78 | 234 | 4451 | 131 | 221 |
+| > column | 4463 | 59 | 271 | 4447 | 96 | 330 |
+| > transpose | 4462 | 1649 | 1045 | 4653 | 1826 | 1082 |
+| where arrays | 4213 | 128 | 280 | 4192 | 236 | 302 |
+| where scalar | 4183 | 124 | 274 | 4180 | 167 | 285 |
+| where broadcast mask | 4226 | 134 | 277 | 4206 | 336 | 328 |
+
+At 32 × 32 all cases improved. At 2 × 4 they took 94 to 133 ns, the same
+or less than before. Transposed comparisons still trail NumPy at both larger
+sizes. We did not measure x86-64.
+
+## 2027-01-02 · Copy and fill whole rows (#37)
+
+Joins append dense blocks straight into reserved space. Other layouts need
+one offset per row. A stack on the last axis interleaves those rows.
+Assignment checks the strides after broadcasting. A repeated value fills
+a row. A separate path for columns did not help. Reusing the sliced view
+instead of cloning each layout cut a two-value column fill from 85 to 56 ns.
+
+Apple M4, one thread, Blood 0.0.30 release and NumPy 2.6.0. Median µs of
+18 samples, reversing the order each round. Each input is 1024 × 1024.
+Joins use two inputs. Step two skips alternate columns on both sides.
+
+| Call | f32 before | After | NumPy | f64 before | After | NumPy |
+|---|---:|---:|---:|---:|---:|---:|
+| Assign dense | 57.7 | 57.5 | 58.0 | 131 | 127 | 121 |
+| Assign step two | 1660 | 477 | 136 | 1664 | 476 | 168 |
+| Assign transpose | 3439 | 942 | 841 | 3466 | 1057 | 864 |
+| Assign scalar | 3379 | 44 | 35 | 3382 | 113 | 112 |
+| Fill all | 1443 | 46 | 37 | 1440 | 113 | 112 |
+| Fill column | 2.78 | 2.73 | 2.96 | 3.44 | 3.42 | 3.31 |
+| Concatenate 0 | 4458 | 126 | 126 | 4507 | 339 | 343 |
+| Concatenate 1 | 4482 | 135 | 383 | 4471 | 311 | 833 |
+| Stack 0 | 4460 | 126 | 109 | 4460 | 341 | 307 |
+| Stack 1 | 4472 | 138 | 327 | 4473 | 293 | 816 |
+
+All medians also improved at 2 × 4 and 32 × 32. Step two in f32 still
+took 3.5 times NumPy's time on the large array. Generated tests compare
+each path with single values, including NaN payloads.
+
+## 2027-01-02 · SIMD for abs, sqrt and clip (#39)
+
+Process 16 values at a time, two f32 vectors or four f64 vectors. Gather strided rows in blocks.
+Sharing a buffer with the tail made the compiler store each block on the stack first.
+Separate buffers cut f64 abs from 256 to 139 µs. Adding negative zero failed to quiet signaling
+f32 NaNs in release builds. Select x + x for NaNs in abs and clip. Strict comparisons preserve ties.
+Direct f32 sqrt matched the old f64 calculation on 65,537 random bit patterns and special values.
+
+Apple M4, one thread, Blood 0.0.30 release and NumPy 2.6.0. Medians of 15 samples in three
+alternating runs. Each cell gives old / new / NumPy in µs.
+
+| Type and shape | abs | sqrt | clip |
+|---|---:|---:|---:|
+| f32 1 × 8 | 0.057 / 0.054 / 0.134 | 0.057 / 0.054 / 0.133 | 0.057 / 0.054 / 0.820 |
+| f64 1 × 8 | 0.060 / 0.055 / 0.135 | 0.059 / 0.054 / 0.133 | 0.059 / 0.055 / 0.685 |
+| f32 32 × 32 | 1.071 / 0.121 / 0.200 | 1.072 / 0.158 / 0.280 | 1.073 / 0.152 / 1.148 |
+| f64 32 × 32 | 1.093 / 0.159 / 0.289 | 1.095 / 0.306 / 0.415 | 1.093 / 0.208 / 1.104 |
+| f32 1024 × 1024 | 1041 / 74 / 71 | 1042 / 130 / 133 | 1041 / 117 / 267 |
+| f64 1024 × 1024 | 1044 / 139 / 139 | 1041 / 261 / 262 | 1041 / 138 / 396 |
+
+Times for exp, log, sin and cos stayed within 2% at 1024 × 1024. With eight f32 values,
+exp went from 59 to 62 ns. A second measurement also showed a small increase, from 60 to 63 ns.
+
+## 2027-01-02 · Smallest and largest values (#38)
+
+Four vectors scan a row or 16 f64 or 32 f32 columns together. Blood selects
+the second operand on ties and unordered comparisons. I checked on NEON and
+read the x86-64 LLVM output. A fused square plus positive infinity keeps
+infinity until a NaN arrives. Separate comparison masks took about 77 µs
+instead of 50 for a whole f32 minimum. Zero results use the scalar sign rule.
+
+Apple M4, one thread, Blood 0.0.30 release and NumPy 2.6.0 in turns.
+Medians of 18 samples in µs for 1024 × 1024, in order of whole, axis 0, axis 1.
+
+| Operation | Before | After | NumPy |
+|---|---|---|---|
+| f32 Min | 930, 1106, 983 | 50, 63, 67 | 40, 71, 50 |
+| f32 Max | 930, 1100, 965 | 51, 64, 68 | 40, 71, 50 |
+| f64 Min | 932, 1192, 989 | 102, 141, 115 | 80, 138, 90 |
+| f64 Max | 932, 1183, 965 | 105, 142, 118 | 80, 138, 89 |
+
+At 32 × 32 the extremes took 7% to 19% of their old time. At 1 × 8 they
+took 75% to 100%. Forcing the scalar loop out of line slowed short means.
+Reading the dense slice directly kept sums and means within 5% at all sizes.
+
+## 2027-01-02 · Four rows at a time (#42)
+
+Transpose four vector loads so each lane adds one row in order. Keep the
+compensation and scaling in f64. For f32, try one pass in f64 first. Use
+the column bounds for variance and twice n times f64 epsilon times the sum
+of magnitudes for sums. If the ends round differently, repeat with
+compensation. Nonfinite totals or distances go back to the scalar code.
+Generated tests compare each result with that row alone, bit for bit.
+
+Median µs for 1024 × 1024 normal values. Eleven runs in turn on one Apple M4
+thread, Blood 0.0.30 release. Each cell gives 1114538 / now / NumPy 2.6.0.
+
+| Rows | f32 | f64 |
+|---|---:|---:|
+| Sum | 736 / 184 / 117 | 709 / 273 / 128 |
+| Mean | 737 / 185 / 120 | 709 / 273 / 129 |
+| Variance | 4241 / 236 / 411 | 4492 / 1100 / 658 |
+| Standard deviation | 4237 / 236 / 410 | 4491 / 1099 / 655 |
+
+The f64 sum and mean still take 2.1 times NumPy's time. Eight rows at
+once and comparing magnitudes to find the rounding error were no faster.
+Tracking the largest magnitude for f32 sums took 270 µs. Adding magnitudes
+gave a tighter bound and fewer retries. At 32 × 32 all four row operations
+improved. At 2 × 4 they changed by at most 1.4 ns. Column times stayed
+within 2% at all three sizes. We did not time x86-64.

@@ -30,7 +30,7 @@ Save it as `main.blood`, use the name of your package as the namespace, and run 
 - **Easy to depend on.** No permissions to grant, no C code and no manual edits to your manifest. Slices and transposes copy nothing, and a wrong
   shape is an error your program can handle, not a crash.
 - **Checked.** Results are compared with NumPy and other independent references. [How we test](CONTRIBUTING.md).
-- **Open about speed.** [55 functions timed against NumPy](benchmarks/README.md#everyday-functions-against-numpy), including the many where NumPy is faster.
+- **Open about speed.** [56 functions](benchmarks/README.md#everyday-functions-against-numpy) and [twelve whole programs](benchmarks/programs/README.md) timed against NumPy, including where NumPy is faster.
 - **Made for coding agents too.** `npx skills add desboisGIT/hematite` installs a [tested guide](skills/hematite/SKILL.md).
 
 Tested on Blood 0.0.28 and 0.0.30. Blood is pre-alpha. See [what is missing](docs/NUMPY.md).
@@ -51,18 +51,18 @@ Call methods directly on tensors. Pass other tensors as views, as in `a.add(b.vi
 | Training, saved weights | `adam.step(mut weights, g.values(slopes)?)?`, `hematite.to_safetensors(weights)?` |
 | Random arrays, `.npy` files | `hematite.Tensor.normal<f32>([2, 3], mut rng)?`, `hematite.Tensor.from_npy<f64>(bytes)?` |
 
-<a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-numpy.png" width="838" alt="Faster math. Milliseconds for one call on 1024 by 1024 f64 values, Hematite against NumPy: exp 0.96 and 1.59, log 1.74 and 1.86, sin 1.69 and 2.30, cos 1.69 and 2.30. One thread, Apple M4."></a>
+<a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-numpy.png" width="838" alt="Faster math. Milliseconds for one call on 1024 by 1024 f32 values, Hematite against NumPy: exp 0.43 and 1.30, log 0.60 and 1.56, sin 0.73 and 1.36, cos 0.75 and 1.36. One thread, Apple M4."></a>
 
-<a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-blood.png" width="838" alt="2x raw Blood. Times as fast as a plain Blood loop: exp 2.2x, log 2.4x, sin 2.0x, cos 2.0x. f64, 1024 by 1024 values, one thread, Apple M4."></a>
+<a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-blood.png" width="838" alt="3x raw Blood. Times as fast as a plain Blood loop: exp 3.7x, log 6.1x, sin 3.5x, cos 3.5x. f32, 1024 by 1024 values, one thread, Apple M4."></a>
 
-These charts show v0.5.1. Raw Blood is a plain loop that calls `exp`, `ln`, `sin` or `cos` on each number. Both pictures are from Blood 0.0.28. Blood 0.0.30 has faster loops: there
-`exp` is 1.5 and `log` 1.9 times as fast as raw Blood, and `sin` and `cos` still 2.0 times. In the v0.5.1 f32 measurements, `exp` was faster than NumPy, but `log`, `sin` and `cos`
-took 1.1 to 1.3 times as long. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
+Raw Blood is a plain loop that calls `exp`, `ln`, `sin` or `cos` on each number. The pictures show f32 on an Apple M4. In f64, Hematite is 1.6 to 1.9 times as fast
+as raw Blood there, and 1.04 to 1.65 times as fast as NumPy. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
 and [where NumPy is faster](#evidence-and-limits).
 
 **New in [v0.6.0](CHANGELOG.md)**
 
 - Train with [batch normalization](docs/TRAINING.md#use-batch-normalization) and [masked attention](docs/TRAINING.md#use-attention).
+- Twelve whole programs take 0.72 times NumPy's time at the median on an Apple M4, and 0.57 times on an AMD EPYC server. [All results](benchmarks/README.md#whole-programs-against-numpy).
 - Use `einsum`, solve [stacks of matrices](docs/API.md#stacks-of-matrices) and run [Fourier transforms](docs/API.md#fourier-transforms).
 - Sort along any axis. Read and write numeric text tables and NumPy `.npz` archives.
 
@@ -237,13 +237,13 @@ tolerances because providers can round differently.
 
 In the [published runs](benchmarks/README.md), 512×512 products with native
 BLAS were within 10% of NumPy's median on every host. Accuracy has a price.
-In the Apple M4 measurements, compensated f64 totals of 1024 × 1024 values took about twice as long as NumPy's default sum.
-Column statistics took up to 2.6×. Default covariance took 21× as long at 128
+On an Apple M4, compensated f64 sums of 1024 × 1024 values take about twice as long as NumPy's default sum, and up to 1.75× for columns.
+In an earlier version, default covariance took 21× as long at 128
 columns, or 1.7× with `covariance_blas`. Those numbers describe the measured
 cases. See the [raw samples](benchmarks/results) for sizes, spread and machine details.
 
-In v0.5.1 on large arrays, `concatenate`, `compare`, `where`, `maximum` and the largest value took 5 to 31× as long as NumPy.
-See [55 functions against NumPy](benchmarks/README.md#everyday-functions-against-numpy).
+On x86-64 processors with AVX-512, NumPy is several times faster at `tan`, `log1p`, `expm1` and `pow`.
+See [56 functions against NumPy](benchmarks/README.md#everyday-functions-against-numpy) and [what we measured on x86-64](benchmarks/README.md#on-x86-64).
 
 ## Help build it
 

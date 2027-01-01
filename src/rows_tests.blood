@@ -1,0 +1,72 @@
+namespace hematite
+
+priv fn check_rows<T: Element + Copy + std.Storable>(v: View<T>) fails { Error } {
+    for dims in [Dimensions.Drop, Dimensions.Keep] {
+        let g = groups(v, -1, dims)?
+        let ddof = if g.size > 1 && dims == .Keep { 1u64 } else { 0u64 }
+        let sums = v.reduce_axis(-1, .Sum, dims)?
+        let means = v.reduce_axis(v.rank().to_i64() - 1, .Mean, dims)?
+        let vars = v.variance_axis(-1, ddof, dims)?
+        let devs = v.stddev_axis(-1, ddof, dims)?
+        assert sums.shape().to_vec() == g.shape && means.shape().to_vec() == g.shape
+        assert vars.shape().to_vec() == g.shape && devs.shape().to_vec() == g.shape
+        for j in 0..g.count {
+            let s = group_at(g, v, j)
+            let want = [stripe(v.data, .Sum, s.base, s.stride, s.size), stripe(v.data, .Mean, s.base, s.stride, s.size),
+                        spread(v, s, ddof, false), spread(v, s, ddof, true)]
+            let got = [sums.as_slice()[j], means.as_slice()[j], vars.as_slice()[j], devs.as_slice()[j]]
+            for k in 0..4 {
+                assert Element.wide<T>(got[k]).to_bits() == Element.wide<T>(Element.narrow<T>(want[k])).to_bits()
+            }
+        }
+    }
+}
+
+priv fn generated_rows<T: Element + Copy + std.Storable>() fails { Error } {
+    for m in [1u64, 2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 21] {
+        for length in 1..37 {
+            let n = if length <= 33 { length } else if length == 34 { 63 } else if length == 35 { 128 } else { 1025 }
+            let xs: Vec<T> = []
+            for i in 0..m {
+                xs.push(Element.narrow<T>(std.f64.NAN))
+                for j in 0..n {
+                    let x = ((i * 13 + j * 7) % 31).to_f64() / 7.0 - 2.0
+                    if i == 0 && j == 0 { x = 1e30 }
+                    if i == 0 && j == 2 { x = -1e30 }
+                    xs.push(Element.narrow<T>(x))
+                }
+            }
+            let a = Tensor.from_vec<T>([m, n + 1], xs)?
+            let v = a.view().slice(1, Slice { start: .Some(1) })?
+            check_rows(v)?
+            check_rows(v.slice(0, Slice { step: -1 })?)?
+            check_rows(v.slice(1, Slice { step: -1 })?)?
+            check_rows(v.slice(1, Slice { step: 2 })?)?
+            check_rows(v.transpose()?)?
+            check_rows(v.select(0, 0)?)?
+            check_rows(v.broadcast_to([2, m, n])?)?
+            check_rows(v.slice(1, Slice { stop: .Some(1) })?.broadcast_to([m, n])?)?
+        }
+    }
+    let empty = Tensor.zeros<T>([0, 7])?
+    check_rows(empty.view())?
+    let no_values = Tensor.zeros<T>([8, 0])?
+    assert no_values.reduce_axis(-1, .Sum)?.len() == 8
+    assert (try no_values.reduce_axis(-1, .Mean)) is .Err(.EmptyReduction)
+    assert (try no_values.variance_axis(-1)) is .Err(.EmptyReduction)
+    assert (try no_values.stddev_axis(-1)) is .Err(.EmptyReduction)
+    let xs: Vec<T> = []
+    for x in [std.f64.MAX, -std.f64.MAX, std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.from_bits(0x7ff8000000000031),
+              0.0, -0.0, 1e-200, 1e16, 1.0, 2.0, 3.0] {
+        for y in [x, x, -x, -x, x, x, x, x] { xs.push(Element.narrow<T>(y)) }
+    }
+    let special = Tensor.from_vec<T>([12, 8], xs)?
+    check_rows(special.view())?
+    check_rows(special.view().slice(0, Slice { start: .Some(5) })?)?
+    check_rows(special.view().slice(1, Slice { start: .Some(1) })?)?
+}
+
+test "last axis reductions have the bits of each row alone" {
+    generated_rows<f32>()?
+    generated_rows<f64>()?
+}
