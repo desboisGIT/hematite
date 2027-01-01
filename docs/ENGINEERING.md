@@ -3637,3 +3637,20 @@ So it is 3, 12 and 100 times slower.
 - An answer can depend on digits of another answer that f64 cannot hold. Then it is wrong in any order of the steps.
 - An exactly singular matrix with sizes that differ by more than a factor of 1e100 can now give large numbers and not `Singular`, when rounding leaves a small pivot in the second try.
 - Very small values can lose digits in elimination. With u = 5e-324, a block [3u, u; u, 3u] beside two values of 1e300 gives a determinant that is 12% too large. NumPy gives the same.
+
+## 2027-01-01. Taking columns on a Ryzen 7 7700X
+
+For a unit stride with one element per position, take one slice of the row and
+gather 16 values at a time. This removes a slice and a push per element. A
+first trial inside the outer loop took 480 and 592 µs at 1024². Moving the
+decision outside keeps the original loop for larger items.
+
+Blood 0.0.30 release, Linux x86-64-v3, cores 0–7, nice 19. We restricted the
+survey to row argmax, both takes and copying alternate columns. We measured
+both changes together against fed7cf5, alternating the order over three pairs
+of runs. Median of 21 samples in µs, before and after, f32 then f64.
+
+| Size | f32 before | f32 after | f64 before | f64 after |
+|---|---:|---:|---:|---:|
+| 128² | 15.43 | 6.26 | 15.62 | 6.42 |
+| 1024² | 995.71 | 395.13 | 1068.13 | 455.17 |
