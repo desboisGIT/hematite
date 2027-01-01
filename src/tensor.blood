@@ -239,3 +239,10 @@ pub fn View.get<T: Element + Copy + std.Storable>(v: View<T>, indices: [i64]) ->
     }
     v.data[at.to_u64()]
 }
+
+/// Row-major strides in elements. A tensor has no stored stride slice, so the result owns its values.
+pub fn Tensor.strides<T: Element + Copy + std.Storable>(t: Tensor<T>) -> Vec<i64> {
+    let steps = dense(t.dims, t.len()).steps
+    if steps.rank > IN_PLACE { return steps.many }
+    steps.view_of().to_vec()
+}

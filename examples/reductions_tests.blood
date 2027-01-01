@@ -59,10 +59,10 @@ test "threads keep every bit of matrices and their views" {
         for special in [false, true] {
             let x = values<f64>([518, 531], special)?
             check_threads(x.view())?
-            check_threads(x.view().transpose()?)?
-            check_threads(x.view().slice(0, hematite.Slice { step: -1 })?.slice(1, hematite.Slice { start: .Some(3), step: 1 })?)?
+            check_threads(x.transpose()?)?
+            check_threads(x.slice(0, hematite.Slice { step: -1 })?.slice(1, hematite.Slice { start: .Some(3), step: 1 })?)?
             let y = values<f32>([1040, 517], special)?
-            check_threads(y.view().slice(0, hematite.Slice { start: .Some(1), step: 2 })?.slice(1, hematite.Slice { step: -1 })?)?
+            check_threads(y.slice(0, hematite.Slice { start: .Some(1), step: 2 })?.slice(1, hematite.Slice { step: -1 })?)?
             check_threads(y.view())?
         }
     }
@@ -73,9 +73,9 @@ test "threads keep every bit of long, wide and higher shapes" {
         check_threads(values<f64>([3, 90001], false)?.view())?
         check_threads(values<f32>([90001, 3], false)?.view())?
         check_threads(values<f32>([1, 262145, 1], false)?.view())?
-        check_threads(values<f64>([40, 67, 101], true)?.view().permute([2, 0, 1])?)?
+        check_threads(values<f64>([40, 67, 101], true)?.permute([2, 0, 1])?)?
         // A repeated row has a step of zero.
-        check_threads(values<f64>([600], false)?.view().broadcast_to([500, 600])?)?
+        check_threads(values<f64>([600], false)?.broadcast_to([500, 600])?)?
     }
 }
 

@@ -30,7 +30,7 @@ pub fn from_parameters(p: [f64]) -> Model fails { hematite.Error } {
 /// Hidden activations for a batch of images, one image per row.
 pub fn hidden(m: Model, x: hematite.View<f64>) -> hematite.Tensor<f64>
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
-    let h = x.matmul(m.w1)?.view().add(m.b1)?
+    let h = x.matmul(m.w1)?.add(m.b1)?
     let values = h.as_slice_mut()
     for i in 0..values.len() { if values[i] < 0.0 { values[i] = 0.0 } }
     h
@@ -39,13 +39,13 @@ pub fn hidden(m: Model, x: hematite.View<f64>) -> hematite.Tensor<f64>
 /// Class probabilities for each row of hidden activations.
 pub fn output(m: Model, h: hematite.View<f64>) -> hematite.Tensor<f64>
     needs { blas.Blas } fails { hematite.Error, blas.Error } {
-    let scores = h.matmul(m.w2)?.view().add(m.b2)?
-    let top = scores.view().reduce_axis(1, .Max, .Keep)?
-    let odds = scores.view().sub(top.view())?
+    let scores = h.matmul(m.w2)?.add(m.b2)?
+    let top = scores.reduce_axis(1, .Max, .Keep)?
+    let odds = scores.sub(top.view())?
     let values = odds.as_slice_mut()
     for i in 0..values.len() { values[i] = values[i].exp() }
-    let total = odds.view().reduce_axis(1, .Sum, .Keep)?
-    odds.view().div(total.view())?
+    let total = odds.reduce_axis(1, .Sum, .Keep)?
+    odds.div(total.view())?
 }
 
 pub fn predict(m: Model, x: hematite.View<f64>) -> hematite.Tensor<f64>

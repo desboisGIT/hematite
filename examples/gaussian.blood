@@ -28,7 +28,7 @@ fn constant(mut g: hematite.Graph<f64>, x: f64) -> hematite.Node {
 // `p` holds the logarithms of the length scale, the signal size and the noise.
 fn kernel(mut g: hematite.Graph<f64>, p: hematite.Node, a: hematite.View<f64>, b: hematite.View<f64>) -> hematite.Node
     fails { hematite.Error } {
-    let squares = g.input(a.sub(b.transpose()?)?.view().pow(2.0).view())
+    let squares = g.input(a.sub(b.transpose()?)?.pow(2.0).view())
     let length = g.exp(g.take(p, 0, [0])?)?
     let signal = g.exp(g.take(p, 0, [1])?)?
     let ratio = g.div(squares, g.pow(length, 2.0)?)?
@@ -62,9 +62,9 @@ pub fn main() fails {
     provide { std.sys.Host, hematite.Portable } {
         let table = examples.table.read()?
         if table.names.len() != 2 { fail examples.table.Problem.WrongWidth }
-        let x = table.values.view().slice(1, hematite.Slice { stop: .Some(1) })?
+        let x = table.values.slice(1, hematite.Slice { stop: .Some(1) })?
         let rows = x.shape()[0]
-        let outcome = table.values.view().slice(1, hematite.Slice { start: .Some(1) })?
+        let outcome = table.values.slice(1, hematite.Slice { start: .Some(1) })?
         let center = outcome.reduce(.Mean)?
         let y = outcome.sub(hematite.Tensor.scalar<f64>(center).view())?
 
@@ -82,9 +82,9 @@ pub fn main() fails {
             if steps == 0 { before = after }
             let slopes = g.gradient(cost, [node])?
             let slope = g.value(slopes[0])?
-            if slope.abs().view().reduce(.Max)? < 1.0e-8 { break }
+            if slope.abs().reduce(.Max)? < 1.0e-8 { break }
             if steps == 5000 { fail Refusal.NotConverged }
-            p = p.view().sub(slope.mul(rate.view())?.view())?
+            p = p.sub(slope.mul(rate.view())?.view())?
             steps += 1
         }
 
@@ -97,16 +97,16 @@ pub fn main() fails {
         let k = kernel(mut g, node, x, points.view())?
         let v = g.value(l)?.solve(g.value(k)?)?
         let white = g.value(l)?.solve(y.view())?
-        let mean = v.view().mul(white.view())?.view().reduce_axis(0, .Sum)?
-        let known = v.view().pow(2.0).view().reduce_axis(0, .Sum)?
-        let fitted = p.view().exp()
+        let mean = v.mul(white.view())?.reduce_axis(0, .Sum)?
+        let known = v.pow(2.0).reduce_axis(0, .Sum)?
+        let fitted = p.exp()
         let signal = fitted.get([1])?
-        let variance = hematite.Tensor.scalar<f64>(signal * signal).view().sub(known.view())?
+        let variance = hematite.Tensor.scalar<f64>(signal * signal).sub(known.view())?
         let report = Report {
             length_scale: fitted.get([0])?, signal, noise: fitted.get([2])?,
             loss_before: before, loss_after: after, steps, x: points.into_vec(),
-            mean: mean.view().add(hematite.Tensor.scalar<f64>(center).view())?.into_vec(),
-            sd: variance.view().sqrt().into_vec(), rows, skipped: table.skipped,
+            mean: mean.add(hematite.Tensor.scalar<f64>(center).view())?.into_vec(),
+            sd: variance.sqrt().into_vec(), rows, skipped: table.skipped,
         }
         std.sys.Stdio.write_out("${std.json.encode(report)}\n")?
     }

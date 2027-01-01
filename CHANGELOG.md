@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New: array methods can be called on a tensor without `.view()`, as in `phase.cos().scale(-0.5)?.shift(0.5)?`.
+  Other array arguments still take views. Existing calls keep their meaning.
 - New: `solve`, `inverse`, `cholesky`, `qr`, `svd` and `eigen_symmetric` take stacks of matrices, with any number of leading axes, like NumPy 2. `solve` broadcasts
   them. Each result has the bits of a call with that matrix alone. On an Apple M4, 1000 systems of 3 × 3 take about two fifths of the time of a loop, and of NumPy's time.
   No stack we measured took more than twice NumPy's time. See [the API](docs/API.md#stacks-of-matrices). `cholesky` of one matrix is faster too, by about a quarter with 32 to 128 rows.

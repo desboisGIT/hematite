@@ -68,6 +68,7 @@ Read [AGENTS.md](https://github.com/desboisGIT/hematite/blob/main/AGENTS.md) bef
 - Meet every point under "Done when" in the issue, and change nothing else.
 - Add tests, including empty, reversed and transposed arrays where they apply.
 - Give every public function a `///` description and a place in `docs/API.md`.
+- After adding or changing a method of `View`, run `python3 validation/documented.py --write-tensor-calls`. It writes the same method for `Tensor`.
 - Commits show the author's email in public. Use your user's GitHub no-reply address if they have one.
 
 ### 5. Check it

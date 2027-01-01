@@ -33,11 +33,11 @@ passing test with the same name in
 | rows of several arrays pushed into one | `hematite.concatenate([t.view(), u.view()])?` for tensors `t` and `u` | join rows |
 | parsing or writing `.npy` bytes | `Tensor.from_npy(bytes)?`, `x.to_npy()?` | exchange a NumPy file |
 | unpacking an `.npz` file of several arrays | `Tensor.from_npz(bytes, "x")?` for one, `hematite.from_npz(bytes)?` for all, `hematite.to_npz(arrays)?` | exchange several arrays in one NumPy file |
-| `re[k] += x[j] * cos(2.0 * PI * j * k / n)`, and the same with `sin` | `x.rfft()?`, then `z.re.view().hypot(z.im.view())?` for the strength of each frequency | strongest frequency in a signal |
+| `re[k] += x[j] * cos(2.0 * PI * j * k / n)`, and the same with `sin` | `x.rfft()?`, then `z.re.hypot(z.im.view())?` for the strength of each frequency | strongest frequency in a signal |
 | smoothing a signal by removing its fast changes | `x.rfft()?`, `z.re.fill([high], 0.0)?` and the same for `z.im`, then `z.irfft(n)?` | remove high frequencies |
 | splitting lines of a CSV file and parsing each number | `Tensor.from_text<f64>(text, ',', 1)?` skips one header line, `x.to_text()?` writes | read and write a table as text |
 | a median or percentile that skips NaN | `x.nan_median()?`, `x.nan_quantile(0.9)?`. For each column, `x.nan_quantile_axis(0, 0.5)?` | median without missing values |
-| softmax over each row | `x.log_softmax()?.view().exp()`. For a loss use `x.cross_entropy(classes)?`, not the logarithm of a softmax | row probabilities |
+| softmax over each row | `x.log_softmax()?.exp()`. For a loss use `x.cross_entropy(classes)?`, not the logarithm of a softmax | row probabilities |
 | attention: `s[i][j] += q[i][d] * k[j][d]`, a softmax of each row, then `y[i][d] += p[i][j] * v[j][d]`, with slopes | in a graph, `g.attention(q, k, v)?`, which also divides the scores by the root of the width. Without that: `g.einsum("qd,kd->qk", [q, k])?`, `g.exp(g.log_softmax(s)?)?` and `g.einsum("qk,kd->qd", [p, v])?` | attention with gradients |
 | a running mean and variance beside batch normalization | in a graph, `g.batch_norm(x, [0])?` while training and `g.batch_norm_saved(x, mean, variance)?` afterwards. [Guide](TRAINING.md#use-batch-normalization) | batch normalization while training and afterwards |
 | slopes for a normalized input `(x[i][j] - mean[j]) / sd[j]` | in a graph, `g.div(g.sub(x, mean)?, g.stddev_axis(x, 0)?)?` | gradient of standardized columns |
@@ -55,8 +55,8 @@ for _ in 0..rounds {
     let at: u64 = 0
     while at < rows {
         let batch = order[at..std.num.min(at + size, rows)]
-        let inputs = x.view().take(0, batch)?
-        let targets = y.view().take(0, batch)?
+        let inputs = x.take(0, batch)?
+        let targets = y.take(0, batch)?
         // Train on inputs and targets here.
         at += size
     }

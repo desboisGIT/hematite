@@ -12,8 +12,8 @@ pub fn main() fails { hematite.Error, std.sys.IoError } {
         assert delta.get([0, 0])? == 8.0
         assert delta.get([-1, 0])? == 0.0
         // Halve every change, then lift it by one, without building scalar tensors.
-        let halved = delta.view().scale(0.5)?
-        let lifted = halved.view().shift(1.0)?
+        let halved = delta.scale(0.5)?
+        let lifted = halved.shift(1.0)?
         assert lifted.get([0, 0])? == 5.0
         assert lifted.get([-1, 0])? == 1.0
         // The shape error is recoverable, and validation preserves delta.

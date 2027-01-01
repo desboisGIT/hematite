@@ -175,7 +175,7 @@ BINDINGS = {
     "scalar": "hematite.Tensor.scalar<f64>(3.0)",
     "special": "hematite.Tensor.from_vec<f64>([3], [std.f64.NAN, std.f64.INFINITY, 1.0])?",
     "a": "t.view()", "b": "u.view()", "x": "p.view()", "y": "q.view()",
-    "c": "p.view().expand_dims(1)?", "s": "scalar.view()", "z": "special.view()",
+    "c": "p.expand_dims(1)?", "s": "scalar.view()", "z": "special.view()",
     "m": "hematite.Mask.from_vec([2], [true, false])?",
     "gaps": "hematite.Tensor.from_vec<f64>([3], [2.0, std.f64.NAN, 5.0])?", "w": "gaps.view()",
     "n": "hematite.Mask.from_vec([2, 2], [true, false, true, true])?",
@@ -199,7 +199,7 @@ def assertions(name, expected):
         return [f"assert got == {str(expected).lower()}"]
     checks = [f"assert got.shape() == {list(expected.shape)}"]
     if name.startswith(("random.", "np.random.")):
-        checks.append(f"assert got.view().is_finite().all() == {str(np.isfinite(expected).all()).lower()}")
+        checks.append(f"assert got.is_finite().all() == {str(np.isfinite(expected).all()).lower()}")
     elif expected.dtype == bool or "count" in name:
         checks.append(f"assert got.as_slice() == {str(expected.ravel().tolist()).lower()}")
     else:

@@ -8,14 +8,14 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed
         let text = letters.model.encode(std.sys.Fs.read_text(args[0])?)?
         let weights = hematite.from_safetensors<f32>(std.sys.Fs.read(args[1])?)?
         let (held, _) = letters.model.batch(text, letters.model.held_out(text))
-        std.sys.Fs.write(args[2], letters.model.predict(weights, held)?.view().to_npy()?)?
+        std.sys.Fs.write(args[2], letters.model.predict(weights, held)?.to_npy()?)?
 
         let rng = std.rand.seeded(std.num.parse_u64(args[3])?)
         let story = "Alice was "
         let recent = letters.model.encode(story)?
         for _ in 0..std.num.parse_u64(args[4])? {
             let scores = letters.model.predict(weights, recent[recent.len() - letters.model.CONTEXT..])?
-            let next = letters.model.draw(scores.view().select(0, 0)?, mut rng)?
+            let next = letters.model.draw(scores.select(0, 0)?, mut rng)?
             recent.push(next)
             story.push(letters.model.ALPHABET[next.to_u64()..next.to_u64() + 1])
         }

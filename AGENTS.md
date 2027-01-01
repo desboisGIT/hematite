@@ -8,6 +8,7 @@ hosts and native FFI in separate workspace members. Check API changes
 against [the examples](examples) and the [consumer tests](Makefile).
 A new public function needs a `///` description and a place in
 [the API](docs/API.md). `make check-docs` checks both.
+After adding or changing a method of `View`, run `python3 validation/documented.py --write-tensor-calls`, which writes the same method for `Tensor`.
 Run `blood test` during development and `make verify` before release.
 Record numerical and performance decisions in [the log](docs/ENGINEERING.md).
 

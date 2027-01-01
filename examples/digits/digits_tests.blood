@@ -64,14 +64,14 @@ fn check_slopes(n: digits.network.Network<f64>, p: hematite.Tensor<f64>, g: hema
     for i in 0..p.len() {
         let ends: Vec<f64> = []
         for d in [-1.0e-5f64, 1.0e-5] {
-            let q = p.view().to_tensor()
+            let q = p.to_tensor()
             let values = q.as_slice_mut()
             values[i] += d
             let m = digits.network.Network {
-                w1: if which == 0 { q.view().to_tensor() } else { n.w1.view().to_tensor() }
-                b1: if which == 1 { q.view().to_tensor() } else { n.b1.view().to_tensor() }
-                w2: if which == 2 { q.view().to_tensor() } else { n.w2.view().to_tensor() }
-                b2: if which == 3 { q.view().to_tensor() } else { n.b2.view().to_tensor() }
+                w1: if which == 0 { q.to_tensor() } else { n.w1.to_tensor() }
+                b1: if which == 1 { q.to_tensor() } else { n.b1.to_tensor() }
+                w2: if which == 2 { q.to_tensor() } else { n.w2.to_tensor() }
+                b2: if which == 3 { q.to_tensor() } else { n.b2.to_tensor() }
             }
             ends.push(digits.network.loss(m, x, classes)?)
         }

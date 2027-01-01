@@ -18,11 +18,11 @@ pub fn main() fails { std.sys.IoError, std.Malformed, csv.Error, hematite.Error,
         let means = x.reduce_axis(0, .Mean, .Keep)?
         let sd = x.stddev_axis(0, 1, .Keep)?
         let zero = hematite.Tensor.scalar<f64>(0.0)
-        if sd.view().compare(.Eq, zero.view())?.any() { fail examples.table.Problem.ConstantColumn }
+        if sd.compare(.Eq, zero.view())?.any() { fail examples.table.Problem.ConstantColumn }
         let centered = x.sub(means.view())?
-        let z = centered.view().div(sd.view())?
-        if !z.view().is_finite().all() || !sd.view().is_finite().all() { fail examples.table.Problem.InvalidData }
-        let peaks = z.view().abs().view().reduce_axis(0, .Max)?
+        let z = centered.div(sd.view())?
+        if !z.is_finite().all() || !sd.is_finite().all() { fail examples.table.Problem.InvalidData }
+        let peaks = z.abs().reduce_axis(0, .Max)?
         let report = Report {
             columns: table.names,
             rows: x.shape()[0], skipped: table.skipped,

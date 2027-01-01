@@ -10,6 +10,6 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError, std.Malformed
         let cut = std.num.parse_u64(args[2])?
         assert cut < labels.len()
         let y = images.model.predict(weights, images.model.batch(pixels, cut, labels.len())?)?
-        std.sys.Fs.write(args[3], y.view().to_npy()?)?
+        std.sys.Fs.write(args[3], y.to_npy()?)?
     }
 }

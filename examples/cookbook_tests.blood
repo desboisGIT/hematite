@@ -6,7 +6,7 @@ test "matrix product" {
     provide { blas.Ref } {
         let a = hematite.Tensor.from_vec<f64>([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])?
         let b = hematite.Tensor.from_vec<f64>([3, 2], [1.0, 0.0, 0.0, 1.0, 1.0, 1.0])?
-        let c = a.view().matmul(b.view())?
+        let c = a.matmul(b.view())?
         assert c.shape() == [2, 2]
         assert c.as_slice() == [4.0, 5.0, 10.0, 11.0]
     }
@@ -16,26 +16,26 @@ test "matrix times vector" {
     provide { blas.Ref } {
         let a = hematite.Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 3.0, 4.0])?
         let x: Vec<f64> = [10.0, 1.0]
-        let y = a.view().matmul(hematite.View.from_slice<f64>([2], x)?)?
+        let y = a.matmul(hematite.View.from_slice<f64>([2], x)?)?
         assert y.as_slice() == [12.0, 34.0]
     }
 }
 
 test "scale every value" {
     let x = hematite.Tensor.from_vec<f64>([3], [1.0, 2.0, 3.0])?
-    assert x.view().scale(0.5)?.as_slice() == [0.5, 1.0, 1.5]
+    assert x.scale(0.5)?.as_slice() == [0.5, 1.0, 1.5]
 }
 
 test "subtract column means" {
     let x = hematite.Tensor.from_vec<f64>([2, 2], [1.0, 10.0, 3.0, 30.0])?
-    let means = x.view().reduce_axis(0, .Mean, .Keep)?
+    let means = x.reduce_axis(0, .Mean, .Keep)?
     assert means.shape() == [1, 2]
-    assert x.view().sub(means.view())?.as_slice() == [-1.0, -10.0, 1.0, 10.0]
+    assert x.sub(means.view())?.as_slice() == [-1.0, -10.0, 1.0, 10.0]
 }
 
 test "one column without copying" {
     let x = hematite.Tensor.from_vec<f64>([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])?
-    let last = x.view().select(1, -1)?
+    let last = x.select(1, -1)?
     assert last.shape() == [2]
     assert last.sum() == 9.0
 }
@@ -50,7 +50,7 @@ test "reuse one output" {
     let a = hematite.Tensor.ones<f64>([2, 2])?
     let b = hematite.Tensor.full<f64>([2, 2], 2.0)?
     let out = hematite.Tensor.zeros<f64>([2, 2])?
-    a.view().apply_into(.Add, b.view(), mut out)?
+    a.apply_into(.Add, b.view(), mut out)?
     assert out.as_slice() == [3.0, 3.0, 3.0, 3.0]
 }
 
@@ -63,47 +63,47 @@ test "update an array in place" {
 
 test "apply a function to every value" {
     let x = hematite.Tensor.from_vec<f64>([3], [1.0, 4.0, 9.0])?
-    assert x.view().sqrt().as_slice() == [1.0, 2.0, 3.0]
+    assert x.sqrt().as_slice() == [1.0, 2.0, 3.0]
 }
 
 test "standardize columns" {
     let x = hematite.Tensor.from_vec<f64>([3, 2], [1.0, 10.0, 2.0, 20.0, 3.0, 30.0])?
     let v = x.view()
-    let z = v.sub(v.reduce_axis(0, .Mean, .Keep)?.view())?.view().div(v.stddev_axis(0, 1, .Keep)?.view())?
+    let z = v.sub(v.reduce_axis(0, .Mean, .Keep)?.view())?.div(v.stddev_axis(0, 1, .Keep)?.view())?
     assert z.as_slice() == [-1.0, -1.0, 0.0, 0.0, 1.0, 1.0]
 }
 
 test "largest position in each row" {
     let x = hematite.Tensor.from_vec<f64>([2, 3], [1.0, 7.0, 3.0, 9.0, 2.0, 4.0])?
-    assert x.view().argmax_axis(1)?.as_slice() == [1, 0]
+    assert x.argmax_axis(1)?.as_slice() == [1, 0]
 }
 
 test "replace bad values" {
     let x = hematite.Tensor.from_vec<f64>([3], [1.0, std.f64.NAN, 3.0])?
     let zero = hematite.Tensor.scalar<f64>(0.0)
-    assert x.view().is_finite().where(x.view(), zero.view())?.as_slice() == [1.0, 0.0, 3.0]
+    assert x.is_finite().where(x.view(), zero.view())?.as_slice() == [1.0, 0.0, 3.0]
 }
 
 test "replace negative values with zero" {
     let x = hematite.Tensor.from_vec<f64>([4], [-2.0, 0.0, 3.0, -0.5])?
     let zero = hematite.Tensor.scalar<f64>(0.0)
-    assert x.view().maximum(zero.view())?.as_slice() == [0.0, 0.0, 3.0, 0.0]
+    assert x.maximum(zero.view())?.as_slice() == [0.0, 0.0, 3.0, 0.0]
 }
 
 test "count values above a limit" {
     let x = hematite.Tensor.from_vec<f64>([4], [1.0, 5.0, 3.0, 8.0])?
     let limit = hematite.Tensor.scalar<f64>(3.0)
-    assert x.view().compare(.Gt, limit.view())?.count_true() == 2
+    assert x.compare(.Gt, limit.view())?.count_true() == 2
 }
 
 test "running total" {
     let x = hematite.Tensor.from_vec<f64>([4], [1.0, 2.0, 3.0, 4.0])?
-    assert x.view().cumsum()?.as_slice() == [1.0, 3.0, 6.0, 10.0]
+    assert x.cumsum()?.as_slice() == [1.0, 3.0, 6.0, 10.0]
 }
 
 test "covariance of columns" {
     let x = hematite.Tensor.from_vec<f64>([3, 2], [1.0, 2.0, 2.0, 4.0, 3.0, 6.0])?
-    assert x.view().covariance()?.as_slice() == [1.0, 2.0, 2.0, 4.0]
+    assert x.covariance()?.as_slice() == [1.0, 2.0, 2.0, 4.0]
 }
 
 test "join rows" {
@@ -118,43 +118,43 @@ test "read and write a table as text" {
     let x = hematite.Tensor.from_text<f64>("height,weight\n1.5,60\n1.8,75.5\n", ',', 1)?
     assert x.shape() == [2, 2]
     assert x.as_slice() == [1.5, 60.0, 1.8, 75.5]
-    assert x.view().to_text()? == "1.5,60\n1.8,75.5\n"
+    assert x.to_text()? == "1.5,60\n1.8,75.5\n"
 }
 
 test "strongest frequency in a signal" {
     // Two seconds of a wave with 5 Hz, on top of a slower and weaker one with 1 Hz, at 50 values per second.
     let time = hematite.Tensor.linspace<f64>(0.0, 2.0, 100, false)?
-    let fast = time.view().scale(10.0 * std.f64.PI)?.view().sin()
-    let slow = time.view().scale(2.0 * std.f64.PI)?.view().sin()
-    let x = slow.view().scale(0.5)?.view().add(fast.view())?
-    let z = x.view().rfft()?
-    let strength = z.re.view().hypot(z.im.view())?
+    let fast = time.scale(10.0 * std.f64.PI)?.sin()
+    let slow = time.scale(2.0 * std.f64.PI)?.sin()
+    let x = slow.scale(0.5)?.add(fast.view())?
+    let z = x.rfft()?
+    let strength = z.re.hypot(z.im.view())?
     let frequencies = hematite.Tensor.rfftfreq<f64>(100, 0.02)?
-    assert frequencies.as_slice()[strength.view().argmax()?] == 5.0
+    assert frequencies.as_slice()[strength.argmax()?] == 5.0
 }
 
 test "remove high frequencies" {
     let time = hematite.Tensor.linspace<f64>(0.0, 2.0, 100, false)?
-    let fast = time.view().scale(10.0 * std.f64.PI)?.view().sin()
-    let slow = time.view().scale(2.0 * std.f64.PI)?.view().sin()
-    let x = slow.view().add(fast.view())?
-    let z = x.view().rfft()?
+    let fast = time.scale(10.0 * std.f64.PI)?.sin()
+    let slow = time.scale(2.0 * std.f64.PI)?.sin()
+    let x = slow.add(fast.view())?
+    let z = x.rfft()?
     // Number k stands for k / 2 Hz here. Keep everything below 3 Hz.
     let high = hematite.Slice { start: .Some(6) }
     z.re.fill([high], 0.0)?
     z.im.fill([high], 0.0)?
-    assert z.irfft(100)?.view().allclose(slow.view(), 0.0, 1.0e-12)?
+    assert z.irfft(100)?.allclose(slow.view(), 0.0, 1.0e-12)?
 }
 
 test "median without missing values" {
     let x = hematite.Tensor.from_vec<f64>([2, 2], [3.0, std.f64.NAN, 1.0, 8.0])?
-    assert x.view().nan_median()? == 3.0
-    assert x.view().nan_quantile_axis(0, 0.5)?.as_slice() == [2.0, 8.0]
+    assert x.nan_median()? == 3.0
+    assert x.nan_quantile_axis(0, 0.5)?.as_slice() == [2.0, 8.0]
 }
 
 test "exchange a NumPy file" {
     let x = hematite.Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 3.0, 4.0])?
-    let bytes = x.view().transpose()?.to_npy()?
+    let bytes = x.transpose()?.to_npy()?
     let y = hematite.Tensor.from_npy<f64>(bytes)?
     assert y.shape() == [2, 2]
     assert y.as_slice() == [1.0, 3.0, 2.0, 4.0]
@@ -174,9 +174,9 @@ test "exchange several arrays in one NumPy file" {
 
 test "row probabilities" {
     let x = hematite.Tensor.from_vec<f64>([2, 2], [0.0, 0.0, 1000.0, 1000.0])?
-    let p = x.view().log_softmax()?.view().exp()
+    let p = x.log_softmax()?.exp()
     for v in p.as_slice() { assert (v - 0.5).abs() < 1.0e-15 }
-    assert (x.view().cross_entropy([0, 1])? - 2.0f64.ln()).abs() < 1.0e-15
+    assert (x.cross_entropy([0, 1])? - 2.0f64.ln()).abs() < 1.0e-15
 }
 
 test "repeatable random start" {
@@ -202,8 +202,8 @@ test "shuffled batches for training" {
         let at: u64 = 0
         while at < rows {
             let batch = order[at..std.num.min(at + size, rows)]
-            let inputs = x.view().take(0, batch)?
-            let targets = y.view().take(0, batch)?
+            let inputs = x.take(0, batch)?
+            let targets = y.take(0, batch)?
             for i in 0..batch.len() {
                 // Rows and answers stay together.
                 assert inputs.get([i.to_i64(), 0])? == 3.0 * targets.as_slice()[i]
@@ -221,42 +221,42 @@ test "random rows by weight" {
     let rng = std.rand.seeded(7)
     let x = hematite.Tensor.iota<f64>([3, 2])?
     let w = hematite.Tensor.from_vec<f64>([3], [1.0, 0.0, 3.0])?
-    let picked = x.view().take(0, hematite.weighted_choice(w.view(), 100, .Allow, mut rng)?)?
+    let picked = x.take(0, hematite.weighted_choice(w.view(), 100, .Allow, mut rng)?)?
     assert picked.shape() == [100, 2]
     // Row 2 starts with 4 and has three quarters of the weight. Row 1 has none.
-    let first = picked.view().select(1, 0)?.sum()
+    let first = picked.select(1, 0)?.sum()
     assert first > 240.0 && first < 360.0
-    let distinct = x.view().take(0, hematite.choice(3, 3, .Never, mut rng)?)?
-    assert distinct.view().sum() == 15.0
+    let distinct = x.take(0, hematite.choice(3, 3, .Never, mut rng)?)?
+    assert distinct.sum() == 15.0
 }
 
 // Every call in the table of skills/hematite/SKILL.md, so the skill cannot drift from the API.
 test "weighted average" {
     let x = hematite.Tensor.from_vec<f64>([2, 3], [1.0, 2.0, 3.0, 4.0, 5.0, 9.0])?
     let w = hematite.Tensor.from_vec<f64>([3], [1.0, 0.0, 3.0])?
-    assert x.view().average_axis(1, w.view())?.as_slice() == [2.5, 7.75]
-    assert x.view().select(0, 0)?.average(w.view())? == 2.5
+    assert x.average_axis(1, w.view())?.as_slice() == [2.5, 7.75]
+    assert x.select(0, 0)?.average(w.view())? == 2.5
 }
 
 test "area under measured points" {
     let t = hematite.Tensor.from_vec<f64>([4], [0.0, 1.0, 3.0, 4.0])?
     let x = hematite.Tensor.from_vec<f64>([4], [0.0, 2.0, 2.0, 0.0])?
-    assert x.view().trapezoid_axis_at(0, t.view())?.as_slice() == [6.0]
-    assert x.view().trapezoid_axis(0, 0.5)?.as_slice() == [2.0]
+    assert x.trapezoid_axis_at(0, t.view())?.as_slice() == [6.0]
+    assert x.trapezoid_axis(0, 0.5)?.as_slice() == [2.0]
 }
 
 test "read between known points" {
     let positions = hematite.Tensor.from_vec<f64>([3], [0.0, 10.0, 20.0])?
     let values = hematite.Tensor.from_vec<f64>([3], [1.0, 3.0, 2.0])?
     let x = hematite.Tensor.from_vec<f64>([4], [-5.0, 5.0, 15.0, 99.0])?
-    assert x.view().interp(positions.view(), values.view())?.as_slice() == [1.0, 2.0, 2.5, 2.0]
+    assert x.interp(positions.view(), values.view())?.as_slice() == [1.0, 2.0, 2.5, 2.0]
 }
 
 test "smooth a signal" {
     let x = hematite.Tensor.from_vec<f64>([5], [0.0, 0.0, 4.0, 0.0, 0.0])?
     let f = hematite.Tensor.from_vec<f64>([3], [0.25, 0.5, 0.25])?
-    assert x.view().convolve(f.view(), .Same)?.as_slice() == [0.0, 1.0, 2.0, 1.0, 0.0]
-    assert x.view().correlate(f.view())?.as_slice() == [1.0, 2.0, 1.0]
+    assert x.convolve(f.view(), .Same)?.as_slice() == [0.0, 1.0, 2.0, 1.0, 0.0]
+    assert x.correlate(f.view())?.as_slice() == [1.0, 2.0, 1.0]
 }
 
 test "agent skill calls" {
@@ -270,30 +270,30 @@ test "agent skill calls" {
     let positive = x.abs()
     let p = positive.view()
     assert p.sqrt().shape() == [2, 3] && p.exp().shape() == [2, 3] && p.log().shape() == [2, 3]
-    assert p.pow(2.0).shape() == [2, 3] && p.clip(0.0, 1.0)?.view().reduce(.Max)? <= 1.0
+    assert p.pow(2.0).shape() == [2, 3] && p.clip(0.0, 1.0)?.reduce(.Max)? <= 1.0
     assert x.reduce_axis(0, .Mean, .Keep)?.shape() == [1, 3]
     assert x.stddev_axis(0, 1)?.shape() == [3] && x.variance_axis(0, 1)?.shape() == [3]
     assert x.covariance()?.shape() == [3, 3] && x.correlation()?.shape() == [3, 3]
     assert x.argmax()? < 6 && x.argmax_axis(1)?.shape() == [2]
     let kept = x.compare(.Gt, limit)?.where(x, y)?
-    assert kept.view().reduce(.Min)? >= 0.0
+    assert kept.reduce(.Min)? >= 0.0
     assert x.is_finite().all() && x.is_finite().where(x, y)?.as_slice() == a.as_slice()
     assert hematite.concatenate([a.view(), b.view()], 0)?.shape() == [4, 3]
     assert hematite.stack([a.view(), b.view()], 0)?.shape() == [2, 2, 3]
     assert hematite.Tensor.arange<f64>(0, 10)?.len() == 10 && hematite.Tensor.linspace<f64>(0.0, 1.0, 5)?.as_slice()[1] == 0.25
     assert hematite.Tensor.from_npy<f64>(x.to_npy()?)?.as_slice() == a.as_slice()
-    assert x.abs().view().reduce(.Max)? >= 0.0
+    assert x.abs().reduce(.Max)? >= 0.0
 }
 
 test "agent skill calls for selecting, writing and converting work as written" {
     let t = hematite.Tensor.iota<f64>([3, 2])?
     let x = hematite.Tensor.iota<f64>([3, 2])?
     let mask = hematite.Mask.from_vec([3], [false, true, true])?
-    assert x.view().take(0, [2, 0])?.as_slice() == [4.0, 5.0, 0.0, 1.0]
-    assert x.view().keep(0, mask)?.as_slice() == [2.0, 3.0, 4.0, 5.0]
+    assert x.take(0, [2, 0])?.as_slice() == [4.0, 5.0, 0.0, 1.0]
+    assert x.keep(0, mask)?.as_slice() == [2.0, 3.0, 4.0, 5.0]
     let limit = hematite.Tensor.scalar<f64>(3.0)
-    let large = x.view().compare(.Gt, limit.view())?
-    assert x.view().select_where(large)?.as_slice() == [4.0, 5.0]
+    let large = x.compare(.Gt, limit.view())?
+    assert x.select_where(large)?.as_slice() == [4.0, 5.0]
     let rows = hematite.Slice { stop: .Some(1) }
     let columns = hematite.Slice { step: -1 }
     let source = hematite.Tensor.from_vec<f64>([2], [7.0, 8.0])?
@@ -301,9 +301,9 @@ test "agent skill calls for selecting, writing and converting work as written" {
     assert t.as_slice() == [8.0, 7.0, 2.0, 3.0, 4.0, 5.0]
     t.fill([rows], 0.0)?
     assert t.as_slice() == [0.0, 0.0, 2.0, 3.0, 4.0, 5.0]
-    assert x.view().convert<f64, f32>().as_slice()[5] == 5.0f32
+    assert x.convert<f64, f32>().as_slice()[5] == 5.0f32
     provide { hematite.Portable } {
-        let p = x.view().transpose()?.matmul(x.view())?
+        let p = x.transpose()?.matmul(x.view())?
         assert p.as_slice() == [20.0, 26.0, 26.0, 35.0]
     }
 }
@@ -424,13 +424,13 @@ test "batch normalization while training and afterwards" {
                 for i in batch { right.push(classes[i.to_u64()]) }
                 let g = hematite.Graph.new<f32>()
                 let w = g.inputs(weights)
-                let input = g.input(x.view().take(0, batch)?.view())
+                let input = g.input(x.take(0, batch)?.view())
                 let norm = g.batch_norm(g.matmul(input, w[0])?, [0])?
                 let loss = g.cross_entropy(after_norm(mut g, w, norm.value)?, right)?
                 let slopes = g.gradient(loss, w)?
                 adam.step(mut weights, g.values(slopes)?)?
-                mean = mean.view().scale(0.9)?.view().add(norm.mean.view().scale(0.1)?.view())?
-                variance = variance.view().scale(0.9)?.view().add(norm.variance.view().scale(0.1)?.view())?
+                mean = mean.scale(0.9)?.add(norm.mean.scale(0.1)?.view())?
+                variance = variance.scale(0.9)?.add(norm.variance.scale(0.1)?.view())?
             }
         }
 

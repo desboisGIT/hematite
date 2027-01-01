@@ -1,0 +1,35 @@
+namespace hematite
+
+test "tensor chains keep the bits of explicit views" {
+    let phase = Tensor.from_vec<f64>([2, 3], [-0.0, 0.1, -1.0, 3.0, 10.0, std.f64.NAN])?
+    let a = phase.cos().scale(-0.5)?.shift(0.5)?
+    let b = phase.view().cos().view().scale(-0.5)?.view().shift(0.5)?
+    assert a.to_npy()? == b.view().to_npy()?
+    let first = phase.select(0, 0)?
+    let reverse = phase.slice(1, Slice { step: -1 })?
+    assert phase.add(first)?.to_npy()? == phase.view().add(first)?.view().to_npy()?
+    assert phase.add(reverse)?.to_npy()? == phase.view().add(reverse)?.view().to_npy()?
+    assert phase.transpose()?.strides() == [1, 3]
+    assert phase.cos().select(0, 0)?.sum().to_bits() == phase.view().cos().view().select(0, 0)?.sum().to_bits()
+}
+
+test "tensor output reuse and stride metadata" {
+    let x = Tensor.iota<f32>([1, 1, 1, 2, 3])?
+    let out = x.zeros_like()
+    x.apply_into(.Add, x.view(), mut out)?
+    assert out.to_npy()? == x.view().add(x.view())?.to_npy()?
+    assert x.strides() == x.view().strides()
+    let empty = Tensor.zeros<f32>([2, 0, 3])?
+    assert empty.strides() == empty.view().strides()
+    assert empty.sin().to_npy()? == empty.view().sin().view().to_npy()?
+}
+
+test "tensor and view report the same errors" {
+    let x = Tensor.zeros<f64>([2, 3])?
+    let hits: u64 = 0
+    try { let _ = x.slice(0, Slice { step: 0 })? } catch { e => { if e == Error.ZeroStep { hits += 1 } } }
+    try { let _ = x.view().slice(0, Slice { step: 0 })? } catch { e => { if e == Error.ZeroStep { hits += 1 } } }
+    try { let _ = x.reduce_axis(2, .Mean)? } catch { e => { if e == (Error.Axis { axis: 2, rank: 2 }) { hits += 1 } } }
+    try { let _ = x.view().reduce_axis(2, .Mean)? } catch { e => { if e == (Error.Axis { axis: 2, rank: 2 }) { hits += 1 } } }
+    assert hits == 4
+}
