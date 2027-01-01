@@ -87,7 +87,7 @@ impl Element for f64 {
     @inline(always)
     fn four(xs: [f64], at: u64) -> simd<f64, 4> { std.simd.f64x4.load_slice(xs, at) }
     fn unit(mut rng: std.rand.Rng) -> f64 { rng.unit() }
-    fn row(x: Row<f64>, op: Binary, y: Row<f64>, mut dst: [f64]) { row_f64(x, op, y, mut dst) }
+    fn row(x: Row<f64>, op: Binary, y: Row<f64>, mut dst: [f64]) { if !dst.is_empty() { Element.rows<f64>(x, 0, op, y, 0, dst.len(), mut dst) } }
     fn rows(x: Row<f64>, down: i64, op: Binary, y: Row<f64>, along: i64, width: u64, mut dst: [f64]) {
         // One loop for each operation, because a choice in every row takes long when rows are short.
         match op {
@@ -268,7 +268,7 @@ impl Element for f32 {
         std.simd.f64x4.from_array([s[0].to_f64(), s[1].to_f64(), s[2].to_f64(), s[3].to_f64()])
     }
     fn unit(mut rng: std.rand.Rng) -> f32 { (rng.next() >> 40).to_f32() / 16777216.0f32 }
-    fn row(x: Row<f32>, op: Binary, y: Row<f32>, mut dst: [f32]) { row_f32(x, op, y, mut dst) }
+    fn row(x: Row<f32>, op: Binary, y: Row<f32>, mut dst: [f32]) { if !dst.is_empty() { Element.rows<f32>(x, 0, op, y, 0, dst.len(), mut dst) } }
     fn rows(x: Row<f32>, down: i64, op: Binary, y: Row<f32>, along: i64, width: u64, mut dst: [f32]) {
         // One loop for each operation, because a choice in every row takes long when rows are short.
         match op {

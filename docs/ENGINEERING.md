@@ -3328,6 +3328,8 @@ All results keep their bits. Each sum adds its products in the same order and is
 
 - A search in a window of 16 lines made `interp` only 10 to 15% faster.
 - Four steps and then that window made `interp` in random order take 1.5 times as long, and 1.6 times with steps of 20 lines. Now the distance is checked first.
+- On the Linux machine, `apply_into` with two 128 × 128 arrays took 1.20 times as long in two runs. Going back to the old loop conditions in `add` changed nothing, because this
+  workload does not use that loop. One row now chooses the operation before its loop too, like several rows.
 - Filling every result with zeros in one go made products of 1 to 3 rows slower. Results under 16 values keep the old loop.
 
 ### What is slower
