@@ -296,7 +296,7 @@ priv fn replaced(x: Tensor<f64>, at: u64, value: f64) -> Tensor<f64> {
 
 test "NaN and infinities make their whole line NaN and no other" {
     let rng = std.rand.seeded(162)
-    for n in [2u64, 3, 4, 5, 6, 8, 9, 14, 16, 22, 37, 41, 74] {
+    for n in [2u64, 3, 4, 5, 6, 8, 9, 14, 16, 22, 37, 41, 64, 74] {
         let count = n / 2 + 1
         let z = random_complex<f64>([5, n], mut rng)?
         let half = random_complex<f64>([5, count], mut rng)?
@@ -433,4 +433,35 @@ test "frequencies are those of the numbers in a transform" {
     let z = x.view().rfft()?
     let top = z.re.view().hypot(z.im.view())?.view().argmax()?
     assert top == 3 && Tensor.rfftfreq<f64>(40, 0.1)?.data[top] == 0.75
+}
+
+// The four-row kernel and the one-line transform must round in the same way.
+priv fn check_real_rows<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let rng = std.rand.seeded(t.pick(1000000))
+    let n = [64u64, 128, 256, 512, 1024][t.pick(5)]
+    let rows = 8 + t.pick(4)
+    let count = n / 2 + 1
+    let a = Tensor.normal<T>([rows, 2 * n], mut rng)?
+    let v = a.view().slice(1, Slice { step: if t.pick(2) == 0 { -2 } else { 2 } })?
+    let x = v.to_tensor()
+    let z = v.rfft()?
+    let half = random_complex<T>([rows, count], mut rng)?
+    let y = half.irfft(n)?
+    for i in 0..rows {
+        let j = i * count
+        let k = i * n
+        let one = View.from_slice<T>([n], x.data[k..k + n])?.rfft()?
+        assert equal_bits(one.re.view(), View.from_slice<T>([count], z.re.data[j..j + count])?)
+        assert equal_bits(one.im.view(), View.from_slice<T>([count], z.im.data[j..j + count])?)
+        let bins = Complex {
+            re: Tensor.from_vec<T>([count], half.re.data[j..j + count].to_vec())?
+            im: Tensor.from_vec<T>([count], half.im.data[j..j + count].to_vec())?
+        }
+        assert equal_bits(bins.irfft(n)?.view(), View.from_slice<T>([n], y.data[k..k + n])?)
+    }
+}
+
+test "short real rows have the bits of separate transforms" (seed: u64, mut t: std.Tape) {
+    check_real_rows<f32>(mut t)?
+    check_real_rows<f64>(mut t)?
 }

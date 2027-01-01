@@ -3355,3 +3355,73 @@ All results keep their bits. Each sum adds its products in the same order and is
 - We planted 14 faults. One changes no result. Three passed at first: two limits of `hypot`, and a vector with more than 256 products. Two new checks catch them, and the other ten were caught at once.
 
 Not checked: Linux, Intel and AMD processors, several threads, and the programs in f32.
+
+## Short real Fourier transforms (#191)
+
+On 128 rows of 64 to 1024 values, `blood profile --release --sample --lines` put 40% of samples in
+`four_pass`, including its loads and stores. Four rows already ran together. Now each bin holds
+both parts of those four values. One index reaches both parts. The first two radix-four passes
+have fixed strides. The inverse multiplies by the exact reciprocal of a power of two.
+The general code handles leftover rows and takes over at the first group with a nonfinite sum.
+
+Removing the input slices in `four_pass` took f64 forward time at 1024 from 184 to 199 µs.
+Keeping a table of four copies of each root took 149 µs against 134 with roots read as needed.
+Combining the last four and two into one pass took 138 µs. I dropped all three.
+The new path still packs and unpacks rows and handles the real split separately.
+In a second profile the split took 31% of samples and the radix-four passes took 41%.
+Lengths 64, 256 and 1024 need an extra radix-two pass. Other lengths with odd factors
+keep the general code. It can take a full complex transform for odd lengths.
+
+### Time for 128 rows
+
+Microseconds on an Apple M4 with one thread, Blood 0.0.30 and NumPy 2.6.0.
+[Program](../benchmarks/fourier.blood) and [NumPy comparison](../benchmarks/fourier.py).
+Median of three runs of 15 samples each. The two Blood builds took turns.
+Each call includes the plan and the result arrays.
+
+| Type | Length | rfft before | After | NumPy | irfft before | After | NumPy |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| f32 | 64 | 10.9 | 7.5 | 12.7 | 11.2 | 7.8 | 9.6 |
+| f32 | 128 | 20.9 | 15.7 | 19.6 | 20.2 | 15.1 | 17.4 |
+| f32 | 256 | 44.5 | 33.1 | 35.7 | 42.9 | 31.3 | 32.2 |
+| f32 | 512 | 84.2 | 64.3 | 77.7 | 81.3 | 62.0 | 64.7 |
+| f32 | 1024 | 184.5 | 138.1 | 168.0 | 179.7 | 136.1 | 126.8 |
+| f32 | 255 | 101.3 | 101.0 | 58.1 | 104.4 | 104.3 | 43.2 |
+| f32 | 1000 | 211.7 | 215.4 | 180.7 | 207.1 | 210.9 | 131.0 |
+| f32 | 1009 | 1803.9 | 1879.0 | 1334.4 | 1824.6 | 1872.4 | 763.6 |
+| f64 | 64 | 12.0 | 8.2 | 10.0 | 11.4 | 8.3 | 12.9 |
+| f64 | 128 | 20.9 | 15.0 | 15.6 | 19.8 | 14.9 | 23.2 |
+| f64 | 256 | 44.5 | 31.8 | 28.1 | 42.3 | 30.9 | 43.6 |
+| f64 | 512 | 83.7 | 62.6 | 63.5 | 79.8 | 61.8 | 90.0 |
+| f64 | 1024 | 183.6 | 134.7 | 138.1 | 177.8 | 137.1 | 211.8 |
+| f64 | 255 | 100.1 | 101.3 | 50.6 | 104.1 | 104.0 | 65.8 |
+| f64 | 1000 | 210.8 | 210.6 | 151.4 | 205.1 | 204.4 | 212.3 |
+| f64 | 1009 | 1809.0 | 1808.4 | 1310.6 | 1825.8 | 1835.7 | 1386.9 |
+
+Of the 20 power-of-two cases, two still took longer than NumPy.
+They were f64 `rfft` at 256 and f32 `irfft` at 1024. The other lengths in the table
+were also slower than NumPy except for f64 `irfft` at 1000.
+I did not time every length, stepped inputs, other processors or the full spectrogram.
+
+The largest slowdowns in the first run were f32 `fft` and `ifft` down 1024 × 1024 columns,
+37% and 23%. Neither calls the new code. I repeated the column and single 1048576-value
+cases separately, with four alternating pairs. The column times were 4009 to 4142 µs
+and 3988 to 4075 µs. No case in that repeat was over 3.4% slower.
+
+### Accuracy
+
+The old and new programs wrote identical bytes for 288 arrays. They covered both axes,
+both types and 36 lengths from 1 to 2048, including 2, odd lengths and primes.
+Half the arrays included NaN and infinities. Empty axes still give `EmptyInput`.
+For one finite line per case I checked up to 33 evenly spaced outputs against 200-bit sums.
+Errors are in units of the input norm times 2^-53 or 2^-24. For the inverse I used
+the whole mirrored spectrum and divided the norm by the length.
+
+| Type | rfft before | After | irfft before | After |
+|---|---:|---:|---:|---:|
+| f32 | 2.11 | 2.11 | 2.89 | 2.89 |
+| f64 | 8.15 | 8.15 | 11.39 | 11.39 |
+
+The generated test compares each row with a separate transform, bit for bit.
+It includes negative steps, offsets, tails and independent inverse inputs.
+It caught a wrong root, a wrong inverse scale and a read from column zero in every block.
