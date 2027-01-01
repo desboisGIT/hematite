@@ -110,6 +110,7 @@ priv fn check_local(bytes: [u8], directory: u64, name: [u8], mut e: ZipEntry) fa
     if std.bytes.load_u32_le(h, 0) != ZIP_LOCAL || start > h.len() || e.packed > h.len() - start { fail .InvalidNpz }
     if !std.slice.eq(h[30..from], name) || std.bytes.load_u16_le(h, 8) != e.method { fail .InvalidNpz }
     let flags = std.bytes.load_u16_le(h, 6)
+    if (flags & 8) != (e.flags & 8) { fail .InvalidNpz }
     // With bit 3 the checksum follows the bytes, and this one is often zero.
     if flags & 8 == 0 && std.bytes.load_u32_le(h, 14) != e.crc { fail .InvalidNpz }
     e.flags |= flags

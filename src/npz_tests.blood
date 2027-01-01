@@ -391,3 +391,11 @@ test "NPZ reader is total on damaged files" (seed: u64, mut t: std.Tape) {
     check_npz<f64>(archive([m], wide))?
     check_npz<f64>(archive([deflated("a.npy", bad), stored("b.npy", bad)], wide))?
 }
+
+test "NPZ refuses conflicting checksum flags" {
+    let raw = archive([stored("a.npy", Tensor.zeros<f64>([1])?.to_npy()?)], false)
+    // Only the local header claims the checksum follows the data.
+    raw.put_u16_le(6, 8)
+    raw[14] ^= 1
+    assert (try from_npz<f64>(raw)) is .Err(.InvalidNpz)
+}
