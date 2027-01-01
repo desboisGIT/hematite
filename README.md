@@ -10,10 +10,10 @@ Blood is a programming language. Hematite gives it `f32` and `f64` tensors (ndar
 algebra and machine learning on the CPU.
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.5.1
+blood pkg add github:desboisGIT/hematite@v0.5.2
 ```
 
-One command, tested on Blood 0.0.28. It needs no permissions, no C code and no edits to your manifest. Slices and transposes are
+One command, tested on Blood 0.0.28 and 0.0.30. It needs no permissions, no C code and no edits to your manifest. Slices and transposes are
 views that copy nothing, and a wrong shape is an error your program can handle, not a crash.
 
 | You need | You write |
@@ -60,7 +60,7 @@ network reads it in your browser. It was [trained and runs in Blood](examples/di
 - Multiply vectors, matrices and broadcast batches through Blood's BLAS
   service. Choose fast portable Blood or native Accelerate / OpenBLAS in the app.
 
-**Scope of v0.5** · Blood 0.0.28 is pre-alpha. Hematite runs on the CPU, on one thread, in f32 and f64 only. There is no GPU support, and there are
+**Scope of v0.5** · Blood is pre-alpha. Hematite runs on the CPU, on one thread, in f32 and f64 only. There is no GPU support, and there are
 no batch normalization, recurrent or attention layers yet. For large matrix products on several threads, copy
 [one file](examples/threads.blood) into your program, or choose a native BLAS. Hematite checks shapes and values, accepts views and both element types, and
 returns typed errors around solvers from [blood-numerics](https://github.com/gamenerds/blood-numerics), which it installs for you.
@@ -68,12 +68,12 @@ That project also has packages for FFT, sorting, sparse matrices and other SciPy
 
 ## Install
 
-You need [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and Clang 16+. From nothing to a project
+You need [Blood](https://github.com/anomalyco/blood/releases) 0.0.28 or newer and Clang 16+ (on ARM, Blood 0.0.30 needs Clang 18+ or Apple Clang 17+). From nothing to a project
 that is ready for the examples below:
 
 ```sh
 blood new examples && cd examples
-blood pkg add github:desboisGIT/hematite@v0.5.1
+blood pkg add github:desboisGIT/hematite@v0.5.2
 blood pkg add blas   # for matrix products, gradients, conv2d and covariance_blas
 ```
 

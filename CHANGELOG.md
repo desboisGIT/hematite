@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.5.2 · Works with newer Blood
+
+Hematite v0.5.1 and older do not compile on Blood 0.0.29 and newer, which no longer accept `pub impl`. This version does.
+It is tested on Blood 0.0.28 and 0.0.30. Nothing else changed: no public name and no result differs from v0.5.1.
+
 ## v0.5.1 · Faster math
 
 No public name changed. Programs that work with v0.5.0 need no edits. Results of these functions can differ in the last digit.

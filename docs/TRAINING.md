@@ -1,10 +1,10 @@
 # Train a network
 
-This guide needs Hematite v0.5.0 or newer and Blood 0.0.28. In a new project:
+This guide needs Hematite v0.5.0 or newer and Blood 0.0.28 or newer. In a new project:
 
 ```sh
 blood new demo && cd demo
-blood pkg add github:desboisGIT/hematite@v0.5.1
+blood pkg add github:desboisGIT/hematite@v0.5.2
 blood pkg add blas
 ```
 
