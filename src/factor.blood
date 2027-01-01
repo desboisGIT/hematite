@@ -656,9 +656,9 @@ priv fn invert_stack(mut a: Vec<f64>, n: u64) -> Vec<f64> fails { linalg.Error }
 }
 
 priv fn invert_large(move a: Vec<f64>, n: u64) -> Vec<f64> fails { linalg.Error } {
-    let a = scaled_lu(move a, n)?
-    let x = a.f.inverse()?
-    stretch(mut x, -a.scale)
+    let parts = scaled_lu(move a, n)?
+    let x = parts.f.inverse()?
+    stretch(mut x, -parts.scale)
     x
 }
 

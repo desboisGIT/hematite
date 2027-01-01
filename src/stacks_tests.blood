@@ -1,7 +1,7 @@
 namespace hematite
 
 // Matrix `at` of a stack, or its vector of results, counted along all leading axes.
-priv fn nth<T: Element + Copy + std.Storable>(v: View<T>, own: u64, at: u64) -> Tensor<T> fails { Error } {
+priv fn nth<T: Element + Copy + std.Storable>(v: View<T>, own: u64, at: u64) -> Tensor<T> {
     let lead = v.rank() - own
     let layout = Layout { dims: Axes.from_slice(v.shape()[lead..], 0u64), steps: Axes.from_slice(v.strides()[lead..], 0i64), base: v.layout.base, count: 1 }
     for d in v.shape()[lead..] { layout.count *= d }
@@ -16,8 +16,8 @@ priv fn with_axes(lead: [u64], own: [u64]) -> Vec<u64> {
     out
 }
 
-priv fn same_part<T: Element + Copy + std.Storable>(all: View<T>, at: u64, one: View<T>) fails { Error } {
-    same_bits(nth(all, one.rank(), at)?.view(), one)
+priv fn same_part<T: Element + Copy + std.Storable>(all: View<T>, at: u64, one: View<T>) {
+    same_bits(nth(all, one.rank(), at).view(), one)
 }
 
 // Every matrix of the stack against a call with that matrix alone. `s` holds positive definite matrices.
@@ -37,20 +37,20 @@ priv fn check_stack<T: Element + Copy + std.Storable>(a: View<T>, s: View<T>) fa
     assert l.shape() == s.shape() && i.shape() == s.shape() && e.vectors.shape() == s.shape()
     assert e.values.shape() == s.shape()[0..s.rank() - 1]
     for at in 0..count {
-        let x = nth(a, 2, at)?
+        let x = nth(a, 2, at)
         let p = x.view().qr()?
-        same_part(q.q.view(), at, p.q.view())?
-        same_part(q.r.view(), at, p.r.view())?
+        same_part(q.q.view(), at, p.q.view())
+        same_part(q.r.view(), at, p.r.view())
         let g = x.view().svd()?
-        same_part(f.u.view(), at, g.u.view())?
-        same_part(f.values.view(), at, g.values.view())?
-        same_part(f.vt.view(), at, g.vt.view())?
-        let y = nth(s, 2, at)?
-        same_part(l.view(), at, y.view().cholesky()?.view())?
-        same_part(i.view(), at, y.view().inverse()?.view())?
+        same_part(f.u.view(), at, g.u.view())
+        same_part(f.values.view(), at, g.values.view())
+        same_part(f.vt.view(), at, g.vt.view())
+        let y = nth(s, 2, at)
+        same_part(l.view(), at, y.view().cholesky()?.view())
+        same_part(i.view(), at, y.view().inverse()?.view())
         let h = y.view().eigen_symmetric()?
-        same_part(e.values.view(), at, h.values.view())?
-        same_part(e.vectors.view(), at, h.vectors.view())?
+        same_part(e.values.view(), at, h.values.view())
+        same_part(e.vectors.view(), at, h.vectors.view())
     }
 }
 
@@ -63,7 +63,7 @@ priv fn check_systems<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) 
     let each = a.broadcast_to(with_axes(lead, a.shape()[a.rank() - 2..]))?
     let sides = b.broadcast_to(x.shape())?
     for at in 0..volume(lead)? {
-        same_part(x.view(), at, nth(each, 2, at)?.view().solve(nth(sides, own, at)?.view())?.view())?
+        same_part(x.view(), at, nth(each, 2, at).view().solve(nth(sides, own, at).view())?.view())
     }
 }
 
