@@ -407,3 +407,9 @@ test "NPZ refuses bytes before the first record" {
     raw.put_u32_le(raw.len() - 6, 1)
     assert (try npz_names(raw)) is .Err(.InvalidNpz)
 }
+
+test "NPZ refuses a zip64 locator with no disks" {
+    let raw = archive([], true)
+    raw.put_u32_le(raw.len() - 26, 0)
+    assert (try npz_names(raw)) is .Err(.InvalidNpz)
+}

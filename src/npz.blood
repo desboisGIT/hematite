@@ -61,6 +61,9 @@ priv fn find_zip_directory(bytes: [u8]) -> ZipDirectory fails { Error } {
     let size = zip32(bytes, at + 12)
     if zip16(bytes, at + 8) != d.count { fail .InvalidNpz }
     if at >= 76 && std.bytes.load_u32_le(bytes, at - 20) == ZIP64_LOCATOR {
+        let disks = zip32(bytes, at - 4)
+        if disks == 0 || zip32(bytes, at - 16) >= disks { fail .InvalidNpz }
+        if disks != 1 { fail .UnsupportedNpz }
         let record = std.bytes.load_u64_le(bytes, at - 12)
         // Both records together, so the additions below cannot overflow.
         if record > at - 76 || std.bytes.load_u32_le(bytes, record) != ZIP64_END { fail .InvalidNpz }
