@@ -242,3 +242,297 @@ test "slopes of a constant channel are finite" {
         assert g.value(bend)?.is_finite().all()
     }
 }
+
+// The slope of sum(w y) with plain loops in f64: r (w - mean(w) - y mean(w y)) in each group.
+priv fn batch_slope_loops<T: Element + Copy + std.Storable>(x: View<T>, w: View<T>, along: [bool], epsilon: f64) -> Tensor<f64> fails { Error } {
+    let (y, _, squares) = batch_loops(x, along, epsilon)?
+    let small = squares.view().shape().to_vec()
+    let count = squares.len()
+    let n = (x.len() / count).to_f64()
+    let steps = Tensor.zeros<f64>(small)?
+    for i in 0..count { steps.data[i] = i.to_f64() }
+    let owner = steps.view().broadcast_to(x.shape())?
+    let mean = Vec.filled(count, 0.0f64)
+    let part = Vec.filled(count, 0.0f64)
+    for i in 0..x.len() {
+        let j = flat(owner, i).to_u64()
+        mean[j] += Element.wide<T>(flat(w, i)) / n
+        part[j] += Element.wide<T>(flat(w, i)) * y.data[i] / n
+    }
+    let out = Tensor.zeros<f64>(x.shape())?
+    for i in 0..x.len() {
+        let j = flat(owner, i).to_u64()
+        out.data[i] = (Element.wide<T>(flat(w, i)) - mean[j] - y.data[i] * part[j]) / (squares.data[j] * (n - 1.0) / n + epsilon).sqrt()
+    }
+    out
+}
+
+// Long enough for every loop: vectors, blocks of 16 and what is left after them, on any axis.
+priv fn long_batch<T: Element + Copy + std.Storable>(seed: u64) needs { blas.Blas } fails { Error, blas.Error } {
+    let rng = std.rand.seeded(seed)
+    let rank = rng.range_u64(1, 5)
+    let long = rng.range_u64(0, rank)
+    let shape: Vec<u64> = []
+    let along: Vec<bool> = []
+    let axes: Vec<i64> = []
+    for i in 0..rank {
+        shape.push(if i == long { rng.range_u64(2, 40) } else { rng.range_u64(1, 4) })
+        along.push(rng.unit() < 0.5)
+    }
+    let size: u64 = 1
+    for i in 0..rank { if along[i] { size *= shape[i] } }
+    // A group needs two elements.
+    if size < 2 { if !along[long] { along[long] = true } }
+    for i in 0..rank { if along[i] { axes.push(i.to_i64()) } }
+    let x = Tensor.normal<T>(shape, mut rng)?
+    let w = Tensor.normal<T>(shape, mut rng)?
+    let g = Graph.new<T>()
+    let n = g.input(x.view())
+    let y = g.batch_norm(n, axes, 0.01)?
+    let slope = g.gradient(g.sum(g.mul(y.value, g.input(w.view()))?)?, [n])?[0]
+    let (values, means, variances) = batch_loops(x.view(), along, 0.01)?
+    let near = 64.0 * Element.precision<T>()
+    assert layer_distance(g.value(y.value)?.convert<T, f64>().view(), values.view()) < near
+    assert layer_distance(y.mean.view().convert<T, f64>().view(), means.view()) < near
+    assert layer_distance(y.variance.view().convert<T, f64>().view(), variances.view()) < near
+    let slopes = batch_slope_loops(x.view(), w.view(), along, 0.01)?
+    // A group of close elements has slopes up to 10 times the weights, and as much more error.
+    assert layer_distance(g.value(slope)?.convert<T, f64>().view(), slopes.view()) < 16.0 * near
+}
+
+test "generated values and slopes of long rows and columns equal plain loops" (seed: u64, mut t: std.Tape) {
+    provide { Portable } {
+        long_batch<f64>(seed)?
+        long_batch<f32>(seed)?
+    }
+}
+
+test "batch normalization of a strided input has the bits of its copy" {
+    let rng = std.rand.seeded(31)
+    let x = Tensor.normal<f64>([6, 5, 40], mut rng)?
+    let views = [x.view().slice(2, Slice { step: -1 })?, x.view().slice(2, Slice { step: 2 })?, x.view().slice(0, Slice { step: -2 })?,
+        x.view().permute([2, 0, 1])?, x.view().permute([1, 2, 0])?]
+    for v in views {
+        for axes in [[0i64, 1], [0, 2], [2, 1]] {
+            assert same_scores(batch_values(v, axes)?.view(), batch_values(v.to_tensor().view(), axes)?.view())
+        }
+    }
+}
+
+test "batch normalization does not depend on where the axes are" {
+    let rng = std.rand.seeded(32)
+    let x = Tensor.normal<f64>([7, 19, 18], mut rng)?
+    let y = batch_values(x.view(), [0, 2])?
+    for order in [[0u64, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        let axes: Vec<i64> = []
+        for i in 0..3u64 { if order[i] != 1 { axes.push(i.to_i64()) } }
+        assert layer_distance(batch_values(x.view().permute(order)?, axes)?.view(), y.view().permute(order)?) < 1.0e-14
+    }
+}
+
+test "third derivatives of batch normalization pass the checker" {
+    provide { Portable } {
+        let x = Tensor.from_vec<f64>([2, 3], [0.6, 1.3, 0.8, 1.1, 0.7, 1.5])?
+        for way in 0..4 {
+            let third = check_gradient(x.view(), |mut g, n| {
+                let first = g.gradient(total(mut g, use_batches(mut g, n, way)?)?, [n])?
+                let second = g.gradient(total(mut g, first[0])?, [n])?
+                total(mut g, second[0])?
+            })?
+            assert third.error < 1.0e-4
+        }
+    }
+}
+
+// Constant groups, small differences beside large values, and groups that need a scale, as 21 columns and as 21 rows.
+// Seven kinds of groups come three times, so that columns use every loop.
+priv fn hard_batches<T: Element + Copy + std.Storable>(largest: f64) needs { blas.Blas } fails { Error, blas.Error } {
+    let near = 8.0 * Element.precision<T>()
+    let base = 1.0 / Element.precision<T>()
+    let third = 1.0 / 3.0f64.sqrt()
+    // The columns: constant, constant and as large as possible, close to each other, wide, wide with one far element, NaN, and ordinary.
+    let xs: Vec<f64> = []
+    let want: Vec<f64> = []
+    let nan = std.f64.NAN
+    for i in 0..28u64 {
+        let first = i % 4 == 0
+        for _ in 0..3 { for v in [0.1f64, largest, if first { base } else { base + 1.0 }, if i % 2 == 0 { largest } else { -largest }, if first { largest } else { 0.0 }, if i == 9 { nan } else { 1.0 }, if first { 5.0 } else { 1.0 }] { xs.push(v) } }
+        let up = if first { 3.0 * third } else { -third }
+        for _ in 0..3 { for v in [0.0f64, 0.0, -up, if i % 2 == 0 { 1.0 } else { -1.0 }, up, nan, up] { want.push(v) } }
+    }
+    let x = layer_table<T>([28, 21], xs)?
+    let y = layer_table<T>([28, 21], want)?
+    for turned in [false, true] {
+        let g = Graph.new<T>()
+        let n = g.input(if turned { x.view().transpose()? } else { x.view() })
+        let out = g.batch_norm(n, [if turned { 1 } else { 0 }], 1.0e-30)?
+        let got = g.value(out.value)?
+        if turned { got = got.transpose()? }
+        for column in 0..21u64 {
+            let part = Slice { start: .Some(column.to_i64()), stop: .Some(column.to_i64() + 1) }
+            let one = got.slice(1, part)?
+            if column % 7 == 5 { assert one.is_nan().all(); continue }
+            assert layer_distance(one, y.view().slice(1, part)?) < near
+            if column % 7 < 2 { for i in 0..28 { assert Element.wide<T>(flat(one, i)) == 0.0 } }
+        }
+        let means = out.mean.data
+        assert Element.wide<T>(means[0]) == Element.wide<T>(Element.narrow<T>(0.1)) && Element.wide<T>(means[1]) == largest && Element.wide<T>(means[3]) == 0.0
+        assert Element.wide<T>(means[5]).is_nan() && Element.wide<T>(means[6]) == 2.0
+        assert (Element.wide<T>(means[4]) / (largest / 4.0) - 1.0).abs() < near
+        let variances = out.variance.data
+        assert Element.wide<T>(variances[0]) == 0.0 && Element.wide<T>(variances[1]) == 0.0 && Element.wide<T>(variances[5]).is_nan()
+        assert Element.wide<T>(variances[3]) == std.f64.INFINITY
+        assert (Element.wide<T>(variances[2]) / (0.1875 * 28.0 / 27.0) - 1.0).abs() < near
+        assert (Element.wide<T>(variances[6]) / (3.0 * 28.0 / 27.0) - 1.0).abs() < near
+    }
+    // The slope of a wide group is that of a narrow one, divided by the scale.
+    let slopes: Vec<Tensor<f64>> = []
+    let far = largest.sqrt() * 1024.0
+    for size in [1.0f64, 2.0f64.pow(far.log2().floor())] {
+        let g = Graph.new<T>()
+        let n = g.input(layer_table<T>([4, 2], [0.5 * size, 0.5, -1.0 * size, -1.0, 0.25 * size, 0.25, 0.75 * size, 0.75])?.view())
+        let y = g.batch_norm(n, [0], 1.0e-30)?.value
+        let slope = g.gradient(total(mut g, y)?, [n])?[0]
+        let by = layer_table<f64>([1, 2], [size, 1.0])?
+        slopes.push(g.value(slope)?.convert<T, f64>().view().mul(by.view())?)
+    }
+    assert layer_distance(slopes[0].view(), slopes[1].view()) < 4.0 * near && slopes[0].data[0].abs() > 0.1
+}
+
+test "constant, close, wide and invalid groups stay right side by side" {
+    provide { Portable } {
+        hard_batches<f64>(std.f64.MAX)?
+        hard_batches<f32>(std.f32.MAX.to_f64())?
+    }
+}
+
+test "one far element first in its group leaves the others their digits" {
+    // Twenty groups, so that columns use every loop.
+    let xs: Vec<f64> = []
+    for i in 0..1000u64 { for j in 0..20u64 { xs.push(if i == 0 { 1.0e9 } else { 0.1 * ((i + j) % 7).to_f64() }) } }
+    let x = layer_table<f64>([1000, 20], xs)?
+    let y = batch_values(x.view(), [0])?
+    let z = batch_values(x.view().slice(0, Slice { step: -1 })?, [0])?
+    let turned = batch_values(x.view().transpose()?, [1])?
+    for i in 1..1000u64 {
+        for j in 0..20u64 {
+            let want = z.data[(999 - i) * 20 + j]
+            assert (y.data[i * 20 + j] / want - 1.0).abs() < 1.0e-14 && (turned.data[j * 1000 + i] / want - 1.0).abs() < 1.0e-14
+        }
+    }
+}
+
+test "a large epsilon and the variance of a scaled group" {
+    let far = 2.0f64.pow(60.0)
+    for axis in 0..2i64 {
+        let x = layer_table<f64>([2, 2], [far, 1.0, -far, 3.0])?
+        let g = Graph.new<f64>()
+        let n = g.input(if axis == 0 { x.view() } else { x.view().transpose()? })
+        let y = g.batch_norm(n, [axis], far * far)?
+        let part = 1.0 / 2.0f64.sqrt()
+        assert (g.value(y.value)?.get([0, 0])? - part).abs() < 1.0e-15
+        assert y.variance.data[0] == 2.0 * far * far && y.variance.data[1] == 2.0 && y.mean.data[0] == 0.0 && y.mean.data[1] == 2.0
+    }
+}
+
+test "slopes keep small weights beside large ones that cancel" {
+    provide { Portable } {
+        // Every group is 1, -1, 1, ... so y is the input. Weights of 1e16 cancel in the sums of w and of w y.
+        let xs: Vec<f64> = []
+        let ws: Vec<f64> = []
+        for i in 0..64u64 {
+            for _ in 0..5u64 {
+                xs.push(if i % 2 == 0 { 1.0 } else { -1.0 })
+                ws.push(if i == 0 { 1.0e16 } else if i == 32 { -1.0e16 } else if i == 16 { 3.0 } else { 0.0 })
+            }
+        }
+        let x = layer_table<f64>([64, 5], xs)?
+        let w = layer_table<f64>([64, 5], ws)?
+        for turned in [false, true] {
+            let g = Graph.new<f64>()
+            let n = g.input(if turned { x.view().transpose()? } else { x.view() })
+            let by = g.input(if turned { w.view().transpose()? } else { w.view() })
+            let y = g.batch_norm(n, [if turned { 1 } else { 0 }], 1.0e-30)?.value
+            let slope = g.value(g.gradient(g.sum(g.mul(y, by)?)?, [n])?[0])?
+            if turned { slope = slope.transpose()? }
+            // The mean of w and of w y is 3/64.
+            for j in 0..5i64 { assert slope.get([2, j])? == -6.0 / 64.0 && slope.get([1, j])? == 0.0 }
+        }
+    }
+}
+
+test "infinite elements give the mean of their group in every layout" {
+    let inf = std.f64.INFINITY
+    let x = layer_table<f64>([3, 3], [inf, 1.0, inf, 2.0, -inf, -inf, 3.0, 5.0, 1.0])?
+    for axis in 0..2i64 {
+        let g = Graph.new<f64>()
+        let n = g.input(if axis == 0 { x.view() } else { x.view().transpose()? })
+        let y = g.batch_norm(n, [axis])?
+        assert g.value(y.value)?.is_nan().all() && y.variance.view().is_nan().all()
+        assert y.mean.data[0] == inf && y.mean.data[1] == -inf && y.mean.data[2].is_nan()
+    }
+}
+
+// Slopes and their slopes for sum(w y) over the selected elements of batch normalization behind a square root.
+priv fn chosen_slopes(x: View<f64>, chosen: Mask, axes: [i64]) -> (Tensor<f64>, Tensor<f64>) needs { blas.Blas } fails { Error, blas.Error } {
+    let g = Graph.new<f64>()
+    let n = g.input(x)
+    let y = g.batch_norm(g.sqrt(n)?, axes, 0.3)?.value
+    let zero = g.input(Tensor.scalar<f64>(0.0).view())
+    let slope = g.gradient(g.sum(g.where(chosen, g.mul(y, g.mul(y, y)?)?, zero)?)?, [n])?[0]
+    let bend = g.gradient(g.sum(g.mul(slope, slope)?)?, [n])?[0]
+    (g.value(slope)?.to_tensor(), g.value(bend)?.to_tensor())
+}
+
+test "groups that nothing selects keep singular slopes out of first and second derivatives" {
+    provide { Portable } {
+        let nan = std.f64.NAN
+        // Channels on the middle axis. The first is selected in part, the roots of the second have infinite slopes, and the third has NaN.
+        let x = layer_table<f64>([2, 3, 2], [1.0, 4.0, 0.0, 0.0, nan, 1.0, 9.0, 2.0, 0.0, 0.0, 1.0, 2.0])?
+        let chosen = Mask.from_vec([2, 3, 2], [true, false, false, false, false, false, true, true, false, false, false, false])?
+        let (slope, bend) = chosen_slopes(x.view(), chosen, [0, 2])?
+        let alone = layer_table<f64>([2, 1, 2], [1.0, 4.0, 9.0, 2.0])?
+        let (one, two) = chosen_slopes(alone.view(), Mask.from_vec([2, 1, 2], [true, false, true, true])?, [0, 2])?
+        for i in 0..12u64 {
+            let channel = i / 2 % 3
+            let j = i / 6 * 2 + i % 2
+            if channel == 0 {
+                assert one.data[j] != 0.0 && two.data[j] != 0.0
+                assert (slope.data[i] - one.data[j]).abs() < 1.0e-14 && (bend.data[i] - two.data[j]).abs() < 1.0e-14
+            } else { assert slope.data[i] == 0.0 && bend.data[i] == 0.0 }
+        }
+    }
+}
+
+test "a channel left out of a slope does not reach the weights" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let n = g.input(layer_table<f64>([2, 2], [1.0, std.f64.NAN, 3.0, 1.0])?.view())
+        let w = g.input(layer_table<f64>([2, 2], [1.0, 2.0, 5.0, 4.0])?.view())
+        let slope = g.gradient(g.sum(g.mul(g.batch_norm(n, [0], 3.0)?.value, w)?)?, [n])?[0]
+        let first = Mask.from_vec([2, 2], [true, false, false, false])?
+        let picked = g.sum(g.where(first, slope, g.input(Tensor.scalar<f64>(0.0).view()))?)?
+        // r = 1/2 and y = (-1/2, 1/2), so the slope is r (w0 - w1) / 2 - r y0 (w1 - w0) / 4 = 3/16 (w0 - w1).
+        assert layer_distance(g.value(g.gradient(picked, [w])?[0])?, layer_table<f64>([2, 2], [0.1875, 0.0, -0.1875, 0.0])?.view()) < 1.0e-16
+    }
+}
+
+priv fn constant_groups<T: Element + Copy + std.Storable>(largest: f64) fails { Error } {
+    let values = [0.1f64, -1.0 / 3.0, 7.0e-30, 12345.678, largest / 3.0, largest / 60.0, largest]
+    for count in 2..70u64 {
+        let x = View.from_slice<f64>([7, 1], values)?.convert<f64, T>().view().broadcast_to([7, count])?.to_tensor()
+        for turned in [false, true] {
+            let g = Graph.new<T>()
+            let n = g.input(if turned { x.view().transpose()? } else { x.view() })
+            let y = g.batch_norm(n, [if turned { 0 } else { 1 }])?
+            for v in g.value(y.value)?.data { assert Element.wide<T>(v) == 0.0 }
+            for v in y.variance.data { assert Element.wide<T>(v) == 0.0 }
+        }
+        for v in normalized(x.view())?.data { assert Element.wide<T>(v) == 0.0 }
+    }
+}
+
+test "constant groups of any length are exactly zero" {
+    constant_groups<f64>(std.f64.MAX)?
+    constant_groups<f32>(std.f32.MAX.to_f64())?
+}

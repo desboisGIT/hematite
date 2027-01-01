@@ -2983,3 +2983,65 @@ blood-numerics already factors in blocks of 64. We wanted at most twice NumPy's 
   ones is further from the matrix than before, 0.11 units against less than 0.02. That comes from the limit of 8 units of precision for dropping values.
 
 Not checked: Linux, Intel and AMD processors, and sizes above 600 rows.
+
+## Faster batch and layer normalization (#174)
+
+`Graph.batch_norm` and `Graph.layer_norm` now share one graph step with its own rule, in [batch_norm.blood](../src/batch_norm.blood). It replaces the chain of
+older operations and the copies into rows and back. The times above for batch normalization are out of date.
+
+### Decisions
+
+- **One rule.** With r = 1 / sqrt(variance + epsilon) and values y, the slope t of y becomes r (t - mean(t) - y mean(t y)). That needs two sums for each group.
+  The formula is symmetric, so the slope of a slope uses the same step. The rest of its rule is made of older graph steps. Derivatives of any order work.
+- **No permuting.** Neighbouring axes of the same kind are joined. A row of the array then holds either one element of many groups or many elements of one group,
+  and there is one loop for each.
+- **Three passes over the values.** The first gives the mean. The second adds the distances from it and their squares, and gives both variances. The third writes
+  the result. The mean is rounded, and the second pass also finds what the rounding lost. So close values beside a large mean keep their digits.
+- **Compensation stays** for f64. f32 values are added in f64 without it, as in other sums.
+- **Wide groups are looked at only when needed.** A variance above 1e30, an infinity or NaN sends one group to the careful code, which scales it as before. Ordinary
+  groups pay nothing for it.
+- **`layer_norm` uses the same step.** We first left it alone. Its code had not changed, but in some programs it then took up to 23% longer in f64, for rows of three
+  values. We did not find out why. Sharing the step removes the old code and takes less time in all our measurements. The last bits of its results can differ.
+
+### Unsuccessful
+
+- Measuring distances from the first element of each group makes constant groups exactly zero without more thought. But the returned mean was then less accurate
+  for f64 values around zero, with an error of 7e-16 of the largest mean instead of 3e-17. The compensated sum has no such loss, and constant groups are exactly zero too.
+- Scaling a group by its largest value, and not by its spread, turned a constant group of the largest number into NaN, because epsilon became zero.
+- Forcing `center_of` inline did not remove the slowdown of the old `layer_norm`.
+
+### Checks
+
+- We compared the old and the new code with decimals of 60 digits: 300 values in each of five groups, eight kinds of data, groups as columns and as rows. The largest errors,
+  relative to the largest number of each result, were:
+
+| | f64, before | f64, now | f32, before | f32, now |
+|---|---:|---:|---:|---:|
+| Values | 1.9e-16 | 1.9e-16 | 1.1e-7 | 4.9e-8 |
+| Slopes | 3.5e-16 | 3.0e-16 | 1.7e-7 | 7.9e-8 |
+| Mean | 8.0e-17 | 8.0e-17 | 4.4e-8 | 4.4e-8 |
+| Variance | 1.9e-16 | 2.7e-16 | 5.3e-8 | 5.3e-8 |
+
+  The f32 variance of values near 1e20 is not counted. It is infinite in f32, before and now.
+
+- `validation/pytorch.py` passes unchanged, with the same largest errors. New tests cover long rows and columns on any axis against plain loops, strided inputs, third
+  derivatives, constant groups of 2 to 69 elements, hard groups side by side, and groups that `where` leaves out of first and second derivatives.
+- We planted 33 faults. At first seven passed all tests. Six of them have a test now. The last one changes nothing: the values and r always depend on the same input,
+  so asking about one of them is enough.
+
+### Times
+
+µs for a loss and its slopes on an Apple M4, Blood 0.0.28, `hematite.Portable` on one thread. Best and median of 21 runs, and the lowest of four such measurements. Old and
+new programs took turns. The first two rows are from `benchmarks.layers.main`, and the others from a program that we did not keep, with 15 runs.
+
+| Layer | f64, before | f64, now | f64 formula | f32, before | f32, now | f32 formula |
+|---|---:|---:|---:|---:|---:|---:|
+| Batch, 1024 rows of 256 | 5,820 / 5,960 | 1,338 / 1,377 | 2,111 / 2,287 | 5,314 / 5,474 | 744 / 767 | 1,090 / 1,143 |
+| Batch, 64 images, 16 channels, 32 × 32 | 22,438 / 22,729 | 5,809 / 6,095 | 15,115 / 15,684 | 19,902 / 20,534 | 3,214 / 3,296 | 10,855 / 11,001 |
+| Batch, 65,536 rows of 3 | 4,594 / 4,689 | 3,736 / 3,813 | | 4,151 / 4,224 | 2,159 / 2,170 | |
+| Batch, 8 rows of 4 | 5.3 / 5.6 | 2.0 / 2.1 | | 5.3 / 5.4 | 1.9 / 2.0 | |
+| Layer, 1024 rows of 256 | 3,967 / 4,066 | 1,323 / 1,357 | | 3,017 / 3,082 | 741 / 748 | |
+| Layer, 65,536 rows of 3 | 6,755 / 7,009 | 5,676 / 5,794 | | 5,833 / 5,887 | 2,518 / 2,605 | |
+
+Batch normalization now takes 0.30 to 0.68 times the time of the plain formula, by the medians. The limit was 1.5. Groups or rows of only a few neighbours gain least, because
+they are added one value at a time. The time for rows of three also changes by up to a factor of two with the order of the calls in a program.

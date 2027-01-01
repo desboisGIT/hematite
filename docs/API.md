@@ -1061,7 +1061,7 @@ variance with n - 1.
 - **Scale and shift** are ordinary weights. Use `mul` and `add`.
 - **The gradient** includes the mean and the variance of the batch. The tensors `mean` and `variance` are outside the graph.
 - **Constant groups** become exactly zero and have variance zero. **NaN and infinity** make their whole group NaN, and also its mean or variance.
-- **Large values** are safe in `value`, as in `layer_norm`. The mean or variance itself can overflow.
+- **Large values** are safe in `value`, as in `layer_norm`. The variance itself can overflow.
 - **Refused by `batch_norm`:** a group of fewer than two elements gives `DegreesOfFreedom`, as one row does. One image is enough if it has two pixels. An axis that
   occurs twice gives `Permutation`.
 - **Refused by `batch_norm_saved`:** a mean or variance without exactly as many axes as `x` gives `Rank`, and one that does not broadcast to `x` gives `Broadcast`.

@@ -46,6 +46,11 @@ priv enum Step {
     Center { a: Node, axis: u64, factor: f64 }
     // The slope of `deviation` for `a`.
     Direction { a: Node, deviation: Node, axis: u64, divisor: f64 }
+    // The rules of these are in batch_norm.blood: normalized groups, 1 / sqrt(variance + epsilon) of each group, and the slope of `a`
+    // for the slope `t` of the normalized values.
+    Normal { a: Node, root: Node }
+    Root { a: Node, y: Node }
+    NormalSlope { t: Node, y: Node, root: Node }
 }
 
 priv struct Entry<T> {
@@ -522,6 +527,9 @@ priv fn needs_any(step: Step, lists: [Vec<u64>], groups: [Vec<Contribution>], ne
         .Deviate { a } => needed[a.at],
         .Center { a } => needed[a.at],
         .Direction { a } => needed[a.at],
+        .Normal { a } => needed[a.at],
+        .Root { a } => needed[a.at],
+        .NormalSlope { t, y, root } => needed[t.at] || needed[y.at] || needed[root.at],
     }
 }
 
@@ -842,6 +850,9 @@ priv fn pull<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: 
             pass_selected(mut g, a, center(mut g, s, axis, factor)?, next, mut slopes)?
         },
         .Direction { a, deviation, axis, divisor } => pull_direction(mut g, y, slope, a, deviation, axis, divisor, mut slopes)?,
+        .Normal { a, root } => pull_normal(mut g, y, slope, a, root, mut slopes)?,
+        .Root { a, y: values } => pull_root(mut g, y, slope, a, values, mut slopes)?,
+        .NormalSlope { t, y: values, root } => pull_normal_slope(mut g, y, slope, t, values, root, needed, mut slopes)?,
     }
 }
 

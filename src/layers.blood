@@ -56,45 +56,14 @@ pub fn Graph.layer_norm<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: No
     if axes > shape.len() { fail .Rank { expected: axes, actual: shape.len() } }
     // There is nothing to normalize, and a group without elements has no mean.
     if g.value(x)?.is_empty() { return g.reshape(x, shape)? }
-    let lead = shape[0..shape.len() - axes].to_vec()
-    let size = volume(shape[shape.len() - axes..])?
-    lead.push(size)
-    let rows = reshaped(mut g, x, lead)?
-    reshaped(mut g, standard_rows(mut g, rows, epsilon)?, shape)?
+    let small = shape.clone()
+    for i in shape.len() - axes..shape.len() { small[i] = 1 }
+    normalize_groups(mut g, x, small, epsilon)?.value
 }
 
 priv fn check_epsilon<T: Element + Copy + std.Storable>(epsilon: f64) fails { Error } {
     let least = Element.wide<T>(Element.narrow<T>(epsilon))
     if !(least > 0.0 && least <= std.f64.MAX) { fail .InvalidBounds }
-}
-
-// Subtract the mean of each group along the last axis and divide by sqrt(variance + epsilon). No group is empty.
-priv fn standard_rows<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, epsilon: f64) -> Node fails { Error } {
-    let ones = g.value(x)?.shape().to_vec()
-    let size = ones[ones.len() - 1]
-    ones[ones.len() - 1] = 1
-
-    // The result does not depend on a shift or, with epsilon scaled too, on the scale of a group. So both are constants here,
-    // and the gradient is still exact. The shift keeps small differences between large values.
-    let shifts: Vec<T> = []
-    let scales: Vec<T> = []
-    let floors: Vec<T> = []
-    let wide = false
-    let data = g.value(x)?.data
-    for i in 0..data.len() / size {
-        let c = center_of(data[i * size..(i + 1) * size])
-        shifts.push(Element.narrow<T>(c.middle * c.scale))
-        scales.push(Element.narrow<T>(c.scale))
-        floors.push(Element.narrow<T>(epsilon * c.scale * c.scale))
-        if c.scale != 1.0 { wide = true }
-    }
-    let rows = x
-    if wide { rows = g.mul(rows, record(mut g, Tensor.from_vec<T>(ones, scales)?, .Input))? }
-    let near = g.sub(rows, record(mut g, Tensor.from_vec<T>(ones, shifts)?, .Input))?
-    // The shift was rounded. This exact step also carries the gradient of the mean.
-    let d = g.sub(near, g.reduce_axis(near, -1, .Mean, .Keep)?)?
-    let variance = g.reduce_axis(g.mul(d, d)?, -1, .Mean, .Keep)?
-    g.div(d, g.sqrt(g.add(variance, record(mut g, Tensor.from_vec<T>(ones, floors)?, .Input))?)?)?
 }
 
 /// What `Graph.batch_norm` returns. Move your running values towards `mean` and `variance` after each training step.
@@ -119,33 +88,17 @@ pub fn Graph.batch_norm<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: No
         if along[i] { fail .Permutation }
         along[i] = true
     }
-    // The other axes come first, so that each group is one row.
-    let order: Vec<u64> = []
-    let moved: Vec<u64> = []
     let small = shape.clone()
     let size: u64 = 1
-    for i in 0..shape.len() { if !along[i] { order.push(i); moved.push(shape[i]) } }
-    let count = volume(moved)?
-    for i in 0..shape.len() { if along[i] { order.push(i); moved.push(shape[i]); small[i] = 1; size *= shape[i] } }
+    for i in 0..shape.len() { if along[i] { small[i] = 1; size *= shape[i] } }
+    let count = volume(small)?
     if size < 2 { fail .DegreesOfFreedom { count: size, ddof: 1 } }
     if count == 0 {
         let value = g.reshape(x, shape)?
         return BatchNorm { value, mean: Tensor.zeros<T>(small)?, variance: Tensor.zeros<T>(small)? }
     }
-    let back = Vec.filled<u64>(order.len(), 0)
-    for i in 0..order.len() { back[order[i]] = i }
     let before = held(g)
-    try {
-        let list = keep_list(mut g, order)
-        let rows = reshaped(mut g, permuted(mut g, x, list)?, [count, size])?
-        let mean = g.value(rows)?.reduce_axis(1, .Mean)?
-        mean.reshape(small)?
-        let variance = g.value(rows)?.variance_axis(1, 1)?
-        variance.reshape(small)?
-        let y = reshaped(mut g, standard_rows(mut g, rows, epsilon)?, moved)?
-        let inverse = keep_list(mut g, back)
-        BatchNorm { value: permuted(mut g, y, inverse)?, mean, variance }
-    } catch { e => { shrink(mut g, before); fail e } }
+    try { normalize_groups(mut g, x, small, epsilon)? } catch { e => { shrink(mut g, before); fail e } }
 }
 
 /// Batch normalization after training: subtract a saved mean and divide by sqrt(variance + epsilon). Both are constants, have as many

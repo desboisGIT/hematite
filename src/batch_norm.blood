@@ -1,0 +1,369 @@
+namespace hematite
+
+// The kernels and rules behind `Graph.batch_norm` and `Graph.layer_norm`. They read the array in its own order, so nothing is permuted.
+//
+// With d = x - mean and r = 1 / sqrt(variance + epsilon), the values are y = d r. The slope t of y becomes
+//     z = r (t - mean(t) - y mean(t y))
+// for x. The same formula takes a slope of z to t, because it is symmetric. `Root` is r, and its slope s becomes -s r r y / n.
+
+// A dense array as rows of `width` neighbours. A row holds one element of `width` groups, or `width` elements of one group.
+priv struct GroupRows {
+    width: u64
+    // Whether the elements of a row belong to different groups.
+    apart: bool
+    // The axes before the rows, and how far one step along them moves in the list of groups.
+    outer: Vec<u64>
+    steps: Vec<i64>
+}
+
+// `small` is `shape` with length one along the axes of a group. Neighbouring axes of the same kind count as one.
+priv fn group_rows(shape: [u64], small: [u64]) -> GroupRows {
+    let sizes: Vec<u64> = []
+    let steps: Vec<i64> = []
+    let apart: Vec<bool> = []
+    let step: u64 = 1
+    for k in 0..shape.len() {
+        let i = shape.len() - 1 - k
+        if shape[i] == 1 { continue }
+        let own = small[i] != 1
+        let last = sizes.len()
+        if last > 0 && apart[last - 1] == own { sizes[last - 1] *= shape[i] } else {
+            sizes.push(shape[i])
+            steps.push(if own { step.to_i64() } else { 0 })
+            apart.push(own)
+        }
+        if own { step *= shape[i] }
+    }
+    // One element.
+    if sizes.is_empty() { return GroupRows { width: 1, apart: false, outer: [], steps: [] } }
+    let rows = GroupRows { width: sizes[0], apart: apart[0], outer: [], steps: [] }
+    for k in 1..sizes.len() {
+        rows.outer.push(sizes[sizes.len() - k])
+        rows.steps.push(steps[sizes.len() - k])
+    }
+    rows
+}
+
+// Add four values to four totals, with compensation in f64.
+@inline(always)
+priv fn add_four_at<T: Element + Copy + std.Storable>(mut total: [f64], mut errors: [f64], j: u64, x: simd<f64, 4>) {
+    let old = std.simd.f64x4.load_slice(total, j)
+    let next = old + x
+    if compensates<T>() { std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(errors, j) + lost(old, x, next), mut errors, j) }
+    std.simd.f64x4.store_slice(next, mut total, j)
+}
+
+@inline(always)
+priv fn add_one_at(mut total: [f64], mut errors: [f64], j: u64, x: f64) {
+    let s = Accumulator { value: total[j], correction: errors[j] }
+    accumulate(mut s, .Sum, x)
+    total[j] = s.value
+    errors[j] = s.correction
+}
+
+// For each group, the sums of u and of u v, where u = a - shift and v = b - shift.
+@inline(never)
+priv fn group_sums<T: Element + Copy + std.Storable>(rows: GroupRows, a: [T], b: [T], shift: [f64]) -> (Vec<f64>, Vec<f64>) {
+    let count = shift.len()
+    let width = rows.width
+    let first = Vec.filled(count, 0.0f64)
+    let second = Vec.filled(count, 0.0f64)
+    let first_errors = Vec.filled(count, 0.0f64)
+    let second_errors = Vec.filled(count, 0.0f64)
+    for i in 0..a.len() / width {
+        let xs = a[i * width..(i + 1) * width]
+        let ys = b[i * width..(i + 1) * width]
+        let at = offset_at(0, rows.outer, rows.steps, i).to_u64()
+        let j: u64 = 0
+        if rows.apart {
+            let s = shift[at..at + width]
+            while width - j >= 4 {
+                let middle = std.simd.f64x4.load_slice(s, j)
+                let u = Element.four<T>(xs, j) - middle
+                add_four_at<T>(mut first, mut first_errors, at + j, u)
+                add_four_at<T>(mut second, mut second_errors, at + j, u * (Element.four<T>(ys, j) - middle))
+                j += 4
+            }
+            while j < width {
+                let u = Element.wide<T>(xs[j]) - s[j]
+                add_one_at(mut first, mut first_errors, at + j, u)
+                add_one_at(mut second, mut second_errors, at + j, u * (Element.wide<T>(ys[j]) - s[j]))
+                j += 1
+            }
+            continue
+        }
+        if width >= LANES {
+            let middle = std.simd.f64x4.splat(shift[at])
+            let u_sums = lane_sums()
+            let v_sums = lane_sums()
+            while width - j >= LANES {
+                let x = xs[j..j + LANES]
+                let y = ys[j..j + LANES]
+                for k in 0..4 {
+                    let u = Element.four<T>(x, 4 * k) - middle
+                    add_four<T>(mut u_sums, k, u)
+                    add_four<T>(mut v_sums, k, u * (Element.four<T>(y, 4 * k) - middle))
+                }
+                j += LANES
+            }
+            let u = join_lanes(u_sums)
+            let v = join_lanes(v_sums)
+            add_one_at(mut first, mut first_errors, at, u.value)
+            add_one_at(mut second, mut second_errors, at, v.value)
+            first_errors[at] += u.correction
+            second_errors[at] += v.correction
+        }
+        while j < width {
+            let u = Element.wide<T>(xs[j]) - shift[at]
+            add_one_at(mut first, mut first_errors, at, u)
+            add_one_at(mut second, mut second_errors, at, u * (Element.wide<T>(ys[j]) - shift[at]))
+            j += 1
+        }
+    }
+    // Close to overflow, the error of a finite total can be NaN.
+    for j in 0..count {
+        if first_errors[j].is_finite() { first[j] += first_errors[j] }
+        if second_errors[j].is_finite() { second[j] += second_errors[j] }
+    }
+    (first, second)
+}
+
+// Mean and variance of each group. The mean is `shift` + `rest`, because one f64 can be too coarse beside a small spread.
+priv struct GroupSpread {
+    shift: Vec<f64>
+    rest: Vec<f64>
+    squares: Vec<f64>
+}
+
+// NaN squares mean that a group is not finite, or so wide that it overflows.
+priv fn group_spread<T: Element + Copy + std.Storable>(rows: GroupRows, x: View<T>, small: [u64]) -> GroupSpread fails { Error } {
+    let n = (x.len() / volume(small)?).to_f64()
+    let (shift, _) = group_sums(rows, x.data, x.data, Vec.filled(volume(small)?, 0.0f64))
+    for j in 0..shift.len() { shift[j] /= n }
+    // The shift was rounded, and the mean of the distances from it is the rest. In a constant group each distance is the
+    // same few units in the last place. Their sums are exact, so the values and the variance are exactly zero.
+    let (rest, squares) = group_sums(rows, x.data, x.data, shift)
+    for j in 0..shift.len() {
+        let mean = rest[j] / n
+        squares[j] -= rest[j] * mean
+        if squares[j] < 0.0 { squares[j] = 0.0 }
+        rest[j] = mean
+    }
+    GroupSpread { shift, rest, squares }
+}
+
+// (x - shift - rest) / root, with one shift, rest and root for each group.
+@inline(never)
+priv fn normal_values<T: Element + Copy + std.Storable>(rows: GroupRows, x: [T], s: GroupSpread, roots: [f64]) -> Vec<T> {
+    let width = rows.width
+    let out = Vec.with_capacity<T>(x.len())
+    let z = [Element.narrow<T>(0.0); 16]
+    for i in 0..x.len() / width {
+        let xs = x[i * width..(i + 1) * width]
+        let at = offset_at(0, rows.outer, rows.steps, i).to_u64()
+        let j: u64 = 0
+        if rows.apart {
+            let shift = s.shift[at..at + width]
+            let rest = s.rest[at..at + width]
+            let root = roots[at..at + width]
+            while width - j >= 16 {
+                let a = xs[j..j + 16]
+                let b = shift[j..j + 16]
+                let c = rest[j..j + 16]
+                let d = root[j..j + 16]
+                for k in 0..16u64 { z[k] = Element.narrow<T>((Element.wide<T>(a[k]) - b[k] - c[k]) / d[k]) }
+                out.items.copy_from_slice(i * width + j, z, 0, 16)
+                j += 16
+            }
+            while j < width {
+                out.push(Element.narrow<T>((Element.wide<T>(xs[j]) - shift[j] - rest[j]) / root[j]))
+                j += 1
+            }
+            continue
+        }
+        let b = s.shift[at]
+        let c = s.rest[at]
+        let d = roots[at]
+        while width - j >= 16 {
+            let a = xs[j..j + 16]
+            for k in 0..16u64 { z[k] = Element.narrow<T>((Element.wide<T>(a[k]) - b - c) / d) }
+            out.items.copy_from_slice(i * width + j, z, 0, 16)
+            j += 16
+        }
+        while j < width {
+            out.push(Element.narrow<T>((Element.wide<T>(xs[j]) - b - c) / d))
+            j += 1
+        }
+    }
+    out
+}
+
+// r (t - mean(t) - y mean(t y)) for each group.
+@inline(never)
+priv fn normal_slopes<T: Element + Copy + std.Storable>(rows: GroupRows, t: [T], y: [T], root: [T]) -> Vec<T> {
+    let width = rows.width
+    let (mean, part) = group_sums(rows, t, y, Vec.filled(root.len(), 0.0f64))
+    let n = (t.len() / root.len()).to_f64()
+    for j in 0..root.len() {
+        mean[j] /= n
+        part[j] /= n
+    }
+    let out = Vec.with_capacity<T>(t.len())
+    let z = [Element.narrow<T>(0.0); 16]
+    for i in 0..t.len() / width {
+        let ts = t[i * width..(i + 1) * width]
+        let ys = y[i * width..(i + 1) * width]
+        let at = offset_at(0, rows.outer, rows.steps, i).to_u64()
+        let j: u64 = 0
+        if rows.apart {
+            let means = mean[at..at + width]
+            let parts = part[at..at + width]
+            let roots = root[at..at + width]
+            while width - j >= 16 {
+                let a = ts[j..j + 16]
+                let b = ys[j..j + 16]
+                let c = means[j..j + 16]
+                let d = parts[j..j + 16]
+                let e = roots[j..j + 16]
+                for k in 0..16u64 { z[k] = Element.narrow<T>((Element.wide<T>(a[k]) - c[k] - Element.wide<T>(b[k]) * d[k]) * Element.wide<T>(e[k])) }
+                out.items.copy_from_slice(i * width + j, z, 0, 16)
+                j += 16
+            }
+            while j < width {
+                out.push(Element.narrow<T>((Element.wide<T>(ts[j]) - means[j] - Element.wide<T>(ys[j]) * parts[j]) * Element.wide<T>(roots[j])))
+                j += 1
+            }
+            continue
+        }
+        let c = mean[at]
+        let d = part[at]
+        let e = Element.wide<T>(root[at])
+        while width - j >= 16 {
+            let a = ts[j..j + 16]
+            let b = ys[j..j + 16]
+            for k in 0..16u64 { z[k] = Element.narrow<T>((Element.wide<T>(a[k]) - c - Element.wide<T>(b[k]) * d) * e) }
+            out.items.copy_from_slice(i * width + j, z, 0, 16)
+            j += 16
+        }
+        while j < width {
+            out.push(Element.narrow<T>((Element.wide<T>(ts[j]) - c - Element.wide<T>(ys[j]) * d) * e))
+            j += 1
+        }
+    }
+    out
+}
+
+// One group of a dense array, in order.
+priv fn one_group<T: Element + Copy + std.Storable>(rows: GroupRows, x: [T], group: u64) -> Vec<T> {
+    let out: Vec<T> = []
+    for i in 0..x.len() / rows.width {
+        let at = offset_at(0, rows.outer, rows.steps, i).to_u64()
+        if !rows.apart && at == group { for v in x[i * rows.width..(i + 1) * rows.width] { out.push(v) } }
+        if rows.apart && at <= group && group < at + rows.width { out.push(x[i * rows.width + group - at]) }
+    }
+    out
+}
+
+// No group is empty here. The variance of a group with one element is NaN, and only `layer_norm` accepts such a group.
+priv fn normalize_groups<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, small: [u64], epsilon: f64) -> BatchNorm<T> fails { Error } {
+    let shape = g.value(x)?.shape().to_vec()
+    let rows = group_rows(shape, small)
+    let s = group_spread(rows, g.value(x)?, small)?
+    let count = s.shift.len()
+    let n = g.value(x)?.len() / count
+    let scales = Vec.filled(count, 1.0f64)
+    let means = Vec.filled(count, 0.0f64)
+    let wide = false
+    for j in 0..count {
+        // False for NaN too, also where the sum of a finite group overflows.
+        if s.squares[j] / n.to_f64() <= NORM_LIMIT * NORM_LIMIT { continue }
+        let one = one_group(rows, g.value(x)?.data, j)
+        let c = center_of(one)
+        scales[j] = c.scale
+        if c.scale != 1.0 { wide = true }
+        // A group with an infinity or NaN has no spread, but it has a mean.
+        means[j] = if c.middle.is_nan() { Element.wide<T>(View.from_slice<T>([n], one)?.reduce(.Mean)?) } else { c.middle }
+    }
+    // The result does not depend on the scale of a group if epsilon is scaled too. So the scale is a constant.
+    let a = x
+    if wide {
+        let scale = Tensor.from_vec<T>(small, Element.from_wide<T>(scales.clone()))?
+        a = g.mul(x, record(mut g, scale, .Input))?
+        s = group_spread(rows, g.value(a)?, small)?
+    }
+    for j in 0..count {
+        // The sum of a finite group can only overflow here if its elements are all equal. Other groups that large were scaled.
+        if s.squares[j].is_finite() || !means[j].is_finite() { continue }
+        s.shift[j] = means[j]
+        s.rest[j] = 0.0
+        s.squares[j] = 0.0
+    }
+    let variances = Vec.with_capacity<f64>(count)
+    let roots = Vec.with_capacity<f64>(count)
+    let inverses = Vec.with_capacity<f64>(count)
+    for j in 0..count {
+        let c = scales[j]
+        if s.squares[j].is_finite() { means[j] = s.shift[j] / c }
+        variances.push(s.squares[j] / (n - 1).to_f64() / c / c)
+        roots.push((s.squares[j] / n.to_f64() + epsilon * c * c).sqrt())
+        inverses.push(1.0 / roots[j])
+    }
+    let y = Tensor { data: normal_values(rows, g.value(a)?.data, s, roots), dims: shape }
+    // The values are the entry after the root.
+    let made = Node { at: g.entries.len() + 1 }
+    let root = record(mut g, Tensor.from_vec<T>(small, Element.from_wide<T>(inverses))?, .Root { a, y: made })
+    BatchNorm {
+        value: record(mut g, y, .Normal { a, root }),
+        mean: Tensor.from_vec<T>(small, Element.from_wide<T>(means))?,
+        variance: Tensor.from_vec<T>(small, Element.from_wide<T>(variances))?,
+    }
+}
+
+priv fn normal_slope<T: Element + Copy + std.Storable>(mut g: Graph<T>, t: Node, y: Node, root: Node) -> Node fails { Error } {
+    let shape = g.value(y)?.shape().to_vec()
+    let rows = group_rows(shape, g.value(root)?.shape())
+    let data = normal_slopes(rows, g.value(t)?.data, g.value(y)?.data, g.value(root)?.data)
+    record(mut g, Tensor { data, dims: shape }, .NormalSlope { t, y, root })
+}
+
+// One selected element of a group selects the whole group. These are the flags of the groups.
+priv fn live_groups<T: Element + Copy + std.Storable>(mut g: Graph<T>, support: Option<Node>, small: [u64]) -> Option<Node> fails { Error } {
+    let .Some(n) = support else { return .None }
+    .Some(sum_to(mut g, n, small)?)
+}
+
+priv fn pull_normal<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, slope: Slope, a: Node, root: Node, mut slopes: Vec<Pending>) fails { Error } {
+    let shape = g.value(y)?.shape().to_vec()
+    let small = g.value(root)?.shape().to_vec()
+    let next = live_groups(mut g, slope.support, small)?
+    if next is .Some(n) { next = .Some(widen(mut g, n, shape)?) }
+    give(mut g, a, normal_slope(mut g, slope.value, y, root)?, next, mut slopes)?
+}
+
+// The rule of z = r (t - mean(t) - y mean(t y)), for the slope s of z.
+priv fn pull_normal_slope<T: Element + Copy + std.Storable>(mut g: Graph<T>, z: Node, slope: Slope, t: Node, y: Node, root: Node, needed: [bool], mut slopes: Vec<Pending>) fails { Error } {
+    let s = slope.value
+    let shape = g.value(y)?.shape().to_vec()
+    let small = g.value(root)?.shape().to_vec()
+    let live = live_groups(mut g, slope.support, small)?
+    let next = live
+    if live is .Some(n) { next = .Some(widen(mut g, n, shape)?) }
+    if needed[t.at] { give(mut g, t, normal_slope(mut g, s, y, root)?, next, mut slopes)? }
+    if needed[y.at] {
+        let part = 1.0 / (g.value(y)?.len() / g.value(root)?.len()).to_f64()
+        let by_t = g.scale(sum_to(mut g, g.mul(t, y)?, small)?, part)?
+        let by_s = g.scale(sum_to(mut g, g.mul(s, y)?, small)?, part)?
+        let both = g.add(g.mul(s, by_t)?, g.mul(t, by_s)?)?
+        give(mut g, y, g.neg(g.mul(both, root)?)?, next, mut slopes)?
+    }
+    if needed[root.at] { give(mut g, root, g.div(sum_to(mut g, g.mul(s, z)?, small)?, root)?, live, mut slopes)? }
+}
+
+priv fn pull_root<T: Element + Copy + std.Storable>(mut g: Graph<T>, root: Node, slope: Slope, a: Node, y: Node, mut slopes: Vec<Pending>) fails { Error } {
+    let shape = g.value(y)?.shape().to_vec()
+    let part = -1.0 / (g.value(y)?.len() / g.value(root)?.len()).to_f64()
+    let next: Option<Node> = if slope.support is .Some(n) { .Some(widen(mut g, n, shape)?) } else { .None }
+    // The root of a narrow group is large. Its square could overflow before the zeros of a constant group.
+    let t = g.mul(g.mul(g.scale(g.mul(slope.value, root)?, part)?, y)?, root)?
+    give(mut g, a, t, next, mut slopes)?
+}
