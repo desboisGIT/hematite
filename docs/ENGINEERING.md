@@ -3862,3 +3862,25 @@ alternating runs. Each cell gives old / new / NumPy in µs.
 
 Times for exp, log, sin and cos stayed within 2% at 1024 × 1024. With eight f32 values,
 exp went from 59 to 62 ns. A second measurement also showed a small increase, from 60 to 63 ns.
+
+## 2027-01-02 · Smallest and largest values (#38)
+
+Four vectors scan a row or 16 f64 or 32 f32 columns together. Blood selects
+the second operand on ties and unordered comparisons. I checked on NEON and
+read the x86-64 LLVM output. A fused square plus positive infinity keeps
+infinity until a NaN arrives. Separate comparison masks took about 77 µs
+instead of 50 for a whole f32 minimum. Zero results use the scalar sign rule.
+
+Apple M4, one thread, Blood 0.0.30 release and NumPy 2.6.0 in turns.
+Medians of 18 samples in µs for 1024 × 1024, in order of whole, axis 0, axis 1.
+
+| Operation | Before | After | NumPy |
+|---|---|---|---|
+| f32 Min | 930, 1106, 983 | 50, 63, 67 | 40, 71, 50 |
+| f32 Max | 930, 1100, 965 | 51, 64, 68 | 40, 71, 50 |
+| f64 Min | 932, 1192, 989 | 102, 141, 115 | 80, 138, 90 |
+| f64 Max | 932, 1183, 965 | 105, 142, 118 | 80, 138, 89 |
+
+At 32 × 32 the extremes took 7% to 19% of their old time. At 1 × 8 they
+took 75% to 100%. Forcing the scalar loop out of line slowed short means.
+Reading the dense slice directly kept sums and means within 5% at all sizes.
