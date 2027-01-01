@@ -19,7 +19,7 @@ fn run<T: hematite.Element + Copy + std.Storable>(settings: [f64], parts: [[u8]]
     let out: Vec<u8> = []
     for step in 0..gradients[0].shape()[0] {
         let now: Vec<hematite.View<T>> = []
-        for g in gradients { now.push(g.view().select(0, step.to_i64())?) }
+        for i in 0..gradients.len() { now.push(gradients[i].view().select(0, step.to_i64())?) }
         if settings[1] == 0.0 { descent.step(mut weights, now)? } else { adam.step(mut weights, now)? }
         for w in weights { put(mut out, w.value.view().to_npy()?) }
     }

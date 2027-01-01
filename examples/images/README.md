@@ -4,7 +4,7 @@
 [predict](predict.blood) in another Blood program. Both call the same
 [model](model.blood). All products use `hematite.Portable`. No FFI is needed.
 
-From the repository root, run these commands with Blood 0.0.28.
+From the repository root, run these commands with Blood 0.0.30.
 
 ```sh
 blood pkg fetch

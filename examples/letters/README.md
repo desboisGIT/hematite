@@ -4,7 +4,7 @@
 another program. Both use the same [model](model.blood). [Train a network](../../docs/TRAINING.md) explains it step by step.
 It needs no FFI.
 
-From the repository root, with Blood 0.0.28:
+From the repository root, with Blood 0.0.30:
 
 ```sh
 blood pkg fetch

@@ -1,6 +1,6 @@
 # From NumPy to Hematite
 
-> This page describes `main`, which becomes v0.6. `blood pkg add` gives you v0.5.1, so read [the page for v0.5.1](https://github.com/desboisGIT/hematite/blob/v0.5.1/docs/NUMPY.md).
+> This page describes `main`, which becomes v0.6. `blood pkg add` gives you v0.5.2, so read [the page for v0.5.2](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/NUMPY.md).
 
 Find a function by name or jump to [operators and indexing](#operators-and-indexing), [creation](#create-arrays), [shapes](#inspect-and-reshape),
 [joins](#join-and-repeat), [math](#math-on-each-element), [masks](#masks-positions-and-ordering),

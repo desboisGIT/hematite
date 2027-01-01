@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import statistics
 import subprocess
@@ -29,6 +30,18 @@ def unpack(revision, folder):
     archive = subprocess.check_output(["git", "archive", "--format=tar", revision])
     with tarfile.open(fileobj=io.BytesIO(archive)) as source:
         source.extractall(folder, filter="data")
+
+
+def toolchain(revision):
+    """The Blood version that this commit pins."""
+    return re.search(r'toolchain: "([^"]+)"', command("git", "show", f"{revision}:workspace.blood"))[1]
+
+
+def publish(text):
+    print(text)
+    if os.getenv("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            summary.write(text)
 
 
 def build(tree, entry, binary):
@@ -141,6 +154,13 @@ def main():
     if args.rounds < 1 or args.samples < 1:
         parser.error("--rounds and --samples must be positive")
     base, head = (command("git", "rev-parse", "--verify", f"{r}^{{commit}}") for r in (args.base, args.head))
+    old, new = toolchain(base), toolchain(head)
+    if old != new:
+        # One machine has one Blood, and it refuses the locked packages of the other version.
+        args.out.parent.mkdir(exist_ok=True)
+        args.out.write_text(json.dumps(dict(base=base, head=head, skipped=f"Blood {old} to {new}")) + "\n")
+        publish(f"## Speed against the base\n\nNot measured: the base pins Blood {old} and this commit Blood {new}.\n")
+        return
     environment = metadata()
     print(json.dumps(environment), flush=True)
     with tempfile.TemporaryDirectory() as folder:
@@ -169,11 +189,7 @@ def main():
                   samples=args.samples, rows=rows)
     args.out.parent.mkdir(exist_ok=True)
     args.out.write_text(json.dumps(result) + "\n")
-    text = report(rows, built, args.limit, base, head)
-    print(text)
-    if os.getenv("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-            summary.write(text)
+    publish(report(rows, built, args.limit, base, head))
     if os.getenv("GITHUB_ACTIONS") and any(r["slow"] for r in rows):
         print("::warning title=Slower than the base::Some workloads got slower. The table is in the job summary.")
 

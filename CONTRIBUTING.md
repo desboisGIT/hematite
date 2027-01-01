@@ -23,7 +23,7 @@ For anything larger than one function, describe the public signatures on the iss
 
 ## Local verification
 
-Install Blood 0.0.28 with the bundled std-store and Clang 16+. To run
+Install Blood 0.0.30 with the bundled std-store and Clang 16+ (on ARM, Clang 18+ or Apple Clang 17+). To run
 native examples and comparisons, use Accelerate on macOS or install LP64
 OpenBLAS on Linux. For example, on Ubuntu install `libopenblas-dev`.
 The oracle and benchmark driver use Python 3.13 or later with NumPy 2.6.0.
