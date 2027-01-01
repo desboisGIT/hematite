@@ -150,12 +150,19 @@ priv fn zip_entries(bytes: [u8]) -> Vec<ZipEntry> fails { Error } {
     }
     if entries.len() != d.count { fail .InvalidNpz }
     if entries.is_empty() && d.start != 0 { fail .InvalidNpz }
-    check_zip_entries(entries)?
+    check_zip_entries(entries, bytes, d.start)?
     entries
 }
 
+// Streaming writers put the checksum and both sizes after the data, with either 32-bit or 64-bit sizes.
+priv fn matches_descriptor(tail: [u8], e: ZipEntry) -> bool {
+    if tail.len() < 12 || std.bytes.load_u32_le(tail, 0) != e.crc { return false }
+    if zip32(tail, 4) == e.packed && zip32(tail, 8) == e.size { return true }
+    tail.len() >= 20 && std.bytes.load_u64_le(tail, 4) == e.packed && std.bytes.load_u64_le(tail, 12) == e.size
+}
+
 // No name twice, and no byte in two files. Without the second rule a small file could unpack to a huge one.
-priv fn check_zip_entries(entries: [ZipEntry]) fails { Error } {
+priv fn check_zip_entries(entries: [ZipEntry], bytes: [u8], directory: u64) fails { Error } {
     let names: Vec<str> = []
     let order: Vec<u64> = []
     for i in 0..entries.len() {
@@ -166,9 +173,19 @@ priv fn check_zip_entries(entries: [ZipEntry]) fails { Error } {
     order.sort_by(|a, b| entries[a].local.cmp(entries[b].local))
     if !order.is_empty() && entries[order[0]].local != 0 { fail .InvalidNpz }
     let at: u64 = 0
-    for i in order {
+    for k in 0..order.len() {
+        let i = order[k]
         if entries[i].local < at { fail .InvalidNpz }
         at = entries[i].start + entries[i].packed
+        if entries[i].flags & 8 != 0 {
+            let end = if k + 1 < order.len() { entries[order[k + 1]].local } else { directory }
+            if at > end { fail .InvalidNpz }
+            let tail = bytes[at..end]
+            if !matches_descriptor(tail, entries[i]) {
+                // A signature is optional. The checksum itself can also equal the signature.
+                if tail.len() < 4 || zip32(tail, 0) != 0x0807_4b50 || !matches_descriptor(tail[4..], entries[i]) { fail .InvalidNpz }
+            }
+        }
     }
 }
 

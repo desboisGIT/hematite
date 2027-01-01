@@ -413,3 +413,31 @@ test "NPZ refuses a zip64 locator with no disks" {
     raw.put_u32_le(raw.len() - 26, 0)
     assert (try npz_names(raw)) is .Err(.InvalidNpz)
 }
+
+test "NPZ checks the checksum and sizes after a streamed array" {
+    let m = stored("a.npy", Tensor.ones<f64>([1])?.to_npy()?)
+    m.flags = 8
+    let original = archive([m.clone()], false)
+    let start = std.bytes.load_u32_le(original, original.len() - 6).to_u64()
+    assert (try from_npz<f64>(original)) is .Err(.InvalidNpz)
+    for signature in [false, true] {
+        for wide in [false, true] {
+            let raw = original.view_of()[0..start].to_vec()
+            if signature { raw.push_u32_le(0x0807_4b50) }
+            let crc = raw.len()
+            raw.push_u32_le(m.crc)
+            for _ in 0..2 {
+                if wide { raw.push_u64_le(m.size) } else { raw.push_u32_le(m.size.to_u32()) }
+            }
+            let directory = raw.len()
+            raw.push_bytes(original.view_of()[start..])
+            raw.put_u32_le(raw.len() - 6, directory.to_u32())
+            assert from_npz<f64>(raw)?.len() == 1
+            for i in crc..directory {
+                raw[i] ^= 1
+                assert (try from_npz<f64>(raw)) is .Err(.InvalidNpz)
+                raw[i] ^= 1
+            }
+        }
+    }
+}
