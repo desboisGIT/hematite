@@ -3046,7 +3046,7 @@ new programs took turns. The first two rows are from `benchmarks.layers.main`, a
 Batch normalization now takes 0.30 to 0.68 times the time of the plain formula, by the medians. The limit was 1.5. Groups or rows of only a few neighbours gain least, because
 they are added one value at a time. The time for rows of three also changes by up to a factor of two with the order of the calls in a program.
 
-## Direct paths for `pow(2.0)`, `pow(1.0)` and `pow(-1.0)` (#40)
+## 2027-01-01 · Direct paths for `pow(2.0)`, `pow(1.0)` and `pow(-1.0)` (#40)
 
 `map_math` in `src/math.blood` now handles exponents `2.0`, `1.0` and `-1.0` directly in the element type instead of running the general `Power` curve (`exp(exponent * log(x))`):
 
@@ -3096,3 +3096,9 @@ in two places. Its 405 tests and the consumer check pass on 0.0.28 and 0.0.30 on
 `main` now pins 0.0.30. One example had to change: 0.0.30 refuses `for t in done { views.push(t.view()) }`, because the view would outlive
 the borrowed loop element. Indexing the list, `done[i].view()`, is accepted. All other code stays as it was.
 On ARM, Blood now needs Clang 18 or newer, or Apple Clang 17 or newer. CI already used Clang 18 on Linux.
+
+The direct paths for `pow` were also timed on an Apple M4 with Blood 0.0.28, one pass of `benchmarks/survey.py`. `pow(2.0)` takes these shares of
+NumPy's time: 0.19 and 0.22 with 8 × 8 values in f32 and f64, 0.07 and 0.11 with 128 × 128, and 0.08 and 0.21 with 1024 × 1024.
+
+`benchmarks/pull_request.py` cannot compare two commits that pin different Blood versions, because one Blood refuses the locked packages of the
+other. It now says so and stops. The speed of 0.0.30 against 0.0.28 is not measured yet.
