@@ -2,7 +2,7 @@ namespace hematite
 
 priv fn plain(op: MathOp, x: f64) -> f64 {
     match op {
-        .Exp => x.exp(), .Log => x.ln(), .Log1p => x.log1p(), .Sin => x.sin(), .Cos => x.cos(), .Tan => x.tan(),
+        .Exp => x.exp(), .Expm1 => x.expm1(), .Log => x.ln(), .Log1p => x.log1p(), .Sin => x.sin(), .Cos => x.cos(), .Tan => x.tan(),
         .Pow { exponent } => x.pow(exponent),
         _ => evaluate(x, op),
     }
@@ -72,7 +72,7 @@ test "math lanes agree with one value at a time in every layout" (seed: u64, mut
     let exponents: [f64; 15] = [3.0, 0.7, -0.7, 2.0, -1.0, 0.5, 0.0, 1.0, -3.0, 1.0e-300, 1.0e300, 9007199254740993.0,
         std.f64.INFINITY, std.f64.NEG_INFINITY, std.f64.NAN]
     let pow = MathOp.Pow { exponent: exponents[rng.next() % 15] }
-    for op in [MathOp.Exp, .Log, .Log1p, .Sin, .Cos, .Tan, pow, .Pow { exponent: (rng.unit() - 0.5) * 20.0 }] {
+    for op in [MathOp.Exp, .Expm1, .Log, .Log1p, .Sin, .Cos, .Tan, pow, .Pow { exponent: (rng.unit() - 0.5) * 20.0 }] {
         check_curve_slices(a.view(), op)?
         check_curve_slices(b.view(), op)?
     }
@@ -85,7 +85,7 @@ test "every edge value goes through every position of the lanes" {
         for x in EDGES { xs.push(x) }
         let a = Tensor.from_vec<f64>([xs.len()], move xs)?
         let b = a.view().convert<f64, f32>()
-        for op in [MathOp.Exp, .Log, .Log1p, .Sin, .Cos, .Tan, .Pow { exponent: 3.0 }, .Pow { exponent: -0.7 }] {
+        for op in [MathOp.Exp, .Expm1, .Log, .Log1p, .Sin, .Cos, .Tan, .Pow { exponent: 3.0 }, .Pow { exponent: -0.7 }] {
             check_curve(a.view(), op)?
             check_curve(b.view(), op)?
         }
