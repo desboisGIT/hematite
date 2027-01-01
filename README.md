@@ -27,7 +27,7 @@ pub fn main() fails { hematite.Error, std.sys.IoError } {
 
 Save it as `main.blood`, use the name of your package as the namespace, and run `blood run`.
 
-- **Easy to depend on.** No permissions to grant, no C code and no edits to your manifest. Slices and transposes copy nothing, and a wrong
+- **Easy to depend on.** No permissions to grant, no C code and no manual edits to your manifest. Slices and transposes copy nothing, and a wrong
   shape is an error your program can handle, not a crash.
 - **Checked.** Results are compared with NumPy and other independent references. [How we test](CONTRIBUTING.md).
 - **Open about speed.** [55 functions timed against NumPy](benchmarks/README.md#everyday-functions-against-numpy), including the many where NumPy is faster.
@@ -37,7 +37,7 @@ Tested on Blood 0.0.28 and 0.0.30. Blood is pre-alpha. See [what is missing](doc
 
 **Limits** · No GPU, only `f32` and `f64`, no recurrent layers. One thread by default. Copy the [product](examples/threads.blood) or [reduction](examples/reductions.blood) example for more threads.
 
-Call methods directly on tensors. Pass other tensors as views, as in `a.add(b.view())?`. In the table, `g` takes graph nodes.
+Call methods directly on tensors. Pass other tensors as views, as in `a.add(b.view())?`. In graph calls, pass nodes.
 
 | You need | You write |
 |---|---|
@@ -45,18 +45,18 @@ Call methods directly on tensors. Pass other tensors as views, as in `a.add(b.vi
 | Mean, standard deviation, correlation | `x.reduce_axis(0, .Mean)?`, `x.stddev_axis(0, 1)?`, `x.correlation()?` |
 | Least squares, linear systems, SVD | `a.least_squares(b.view())?.x`, `a.solve(b.view())?`, `a.svd()?` |
 | Slices, masks, argmax | `x.slice(0, hematite.Slice { step: 2 })?`, `x.compare(.Gt, limit.view())?`, `x.argmax_axis(1)?` |
-| Gradients of your own function | `g.gradient(loss, [weights])?` with a `hematite.Graph` |
+| Gradients of your own function | `g.gradient(loss, [weight_node])?` with a `hematite.Graph` |
 | Layers and losses | `g.conv2d(x, filters)?`, `g.layer_norm(x)?`, `g.dropout(x, 0.1, mut rng)?`, `g.cross_entropy(scores, classes)?` |
 | Training, saved weights | `adam.step(mut weights, g.values(slopes)?)?`, `hematite.to_safetensors(weights)?` |
-| Random arrays, `.npy` files | `Tensor.normal<f32>([2, 3], mut rng)?`, `Tensor.from_npy<f64>(bytes)?` |
+| Random arrays, `.npy` files | `hematite.Tensor.normal<f32>([2, 3], mut rng)?`, `hematite.Tensor.from_npy<f64>(bytes)?` |
 
 <a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-numpy.png" width="838" alt="Faster math. Milliseconds for one call on 1024 by 1024 f64 values, Hematite against NumPy: exp 0.96 and 1.59, log 1.74 and 1.86, sin 1.69 and 2.30, cos 1.69 and 2.30. One thread, Apple M4."></a>
 
 <a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-blood.png" width="838" alt="2x raw Blood. Times as fast as a plain Blood loop: exp 2.2x, log 2.4x, sin 2.0x, cos 2.0x. f64, 1024 by 1024 values, one thread, Apple M4."></a>
 
 These charts show v0.5.1. Raw Blood is a plain loop that calls `exp`, `ln`, `sin` or `cos` on each number. Both pictures are from Blood 0.0.28. Blood 0.0.30 has faster loops: there
-`exp` is 1.5 and `log` 1.9 times as fast as raw Blood, and `sin` and `cos` still 2.0 times. In f32, `exp` is still faster than NumPy, but `log`, `sin` and `cos`
-take 1.1 to 1.3 times as long. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
+`exp` is 1.5 and `log` 1.9 times as fast as raw Blood, and `sin` and `cos` still 2.0 times. In the v0.5.1 f32 measurements, `exp` was faster than NumPy, but `log`, `sin` and `cos`
+took 1.1 to 1.3 times as long. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
 and [where NumPy is faster](#evidence-and-limits).
 
 **New in [v0.6.0](CHANGELOG.md)**
@@ -178,9 +178,9 @@ The application picks the matrix backend. If something stops you, [open an issue
 
 ## Choosing a backend
 
-The Gram matrix example uses `blas.Ref`, which suits small products. For larger ones write
-`provide { hematite.Portable }`: pure Blood, no installation, and about 20 times
-faster at 512 × 512 ([measurements](benchmarks/README.md#v030)). For the fastest products, use `blood pkg add blas.cblas --allow-ffi`
+The Gram matrix example uses `blas.Ref`, which suits small products. For larger ones, try
+`provide { hematite.Portable }`. It needs no installation. [Results vary by compiler version](benchmarks/README.md#v030).
+For native products, use `blood pkg add blas.cblas --allow-ffi`
 in the application and select the providers shown in
 [batched predictions](examples/native/main.blood). This authorizes trusted
 native code. macOS uses Accelerate. Linux requires LP64 OpenBLAS, available

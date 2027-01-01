@@ -16,10 +16,10 @@
 - Train with [batch normalization](docs/TRAINING.md#use-batch-normalization) and [attention](docs/TRAINING.md#use-attention). Save running statistics for prediction. Use causal masks for text. A fully masked query returns zeros.
 - Use `einsum` on one or two arrays or graph nodes. Differentiate variance, standard deviation, cumulative sums and pairwise minima and maxima.
 - Solve and factor stacks of matrices. Transform real or complex signals along any axis. Interpolate, convolve, correlate, take weighted means and integrate by the trapezoid rule.
-- Read and write [text tables](docs/API.md#tables-as-text) and [NumPy archives](docs/API.md#several-arrays-in-one-file), including reading compressed archives.
+- Read and write [text tables](docs/API.md#tables-as-text) and [NumPy archives](docs/API.md#several-arrays-in-one-file). The reader also accepts compressed archives.
 - Shuffle rows, sample with weights and draw integers, exponential, gamma, Poisson or binomial values.
 - Count unique values, combine sets and build histograms. Skip NaNs in statistics, take products and reduce masks by axis. Masks and indices now have `len()`.
-- [@Nitjsefnie](https://github.com/Nitjsefnie) added medians and quantiles. [@CodewChinmay](https://github.com/CodewChinmay) added `allclose`, rounding, signs, `hypot`, and hyperbolic and inverse trigonometric functions for arrays and graphs.
+- [@Nitjsefnie](https://github.com/Nitjsefnie) added medians and quantiles. [@CodewChinmay](https://github.com/CodewChinmay) added `allclose`, rounding, signs and `hypot` for arrays, plus hyperbolic and inverse trigonometric functions for arrays and graphs.
 
 ### Faster
 
