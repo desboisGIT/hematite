@@ -268,6 +268,42 @@ priv fn where_rows<T: Element + Copy + std.Storable>(
     }
 }
 
+@derive(Copy)
+priv enum Logic { And, Or, Xor }
+
+priv fn combine_masks(a: Mask, op: Logic, b: Mask) -> Mask fails { Error } {
+    let dims = broadcast_shape(a.dims, b.dims)?
+    let count = volume(dims)?
+    let left = dense(a.dims, a.data.len())
+    let right = dense(b.dims, b.data.len())
+    let left_steps = expand_steps(a.dims, Axes.view_of(left.steps), dims)?
+    let right_steps = expand_steps(b.dims, Axes.view_of(right.steps), dims)?
+    let data = Vec.with_capacity<bool>(count)
+    for i in 0..count {
+        let x = a.data[offset_at(0, dims, Axes.view_of(left_steps), i).to_u64()]
+        let y = b.data[offset_at(0, dims, Axes.view_of(right_steps), i).to_u64()]
+        data.push(match op {
+            .And => x && y,
+            .Or => x || y,
+            .Xor => x != y,
+        })
+    }
+    Mask { dims, data }
+}
+
+/// True where both masks are true. Shapes broadcast.
+pub fn Mask.and(a: Mask, b: Mask) -> Mask fails { Error } { combine_masks(a, .And, b)? }
+/// True where at least one mask is true. Shapes broadcast.
+pub fn Mask.or(a: Mask, b: Mask) -> Mask fails { Error } { combine_masks(a, .Or, b)? }
+/// True where exactly one mask is true. Shapes broadcast.
+pub fn Mask.xor(a: Mask, b: Mask) -> Mask fails { Error } { combine_masks(a, .Xor, b)? }
+/// True where the mask is false.
+pub fn Mask.not(m: Mask) -> Mask {
+    let data = Vec.with_capacity<bool>(m.data.len())
+    for x in m.data { data.push(!x) }
+    Mask { dims: m.dims.clone(), data }
+}
+
 /// Broadcast mask and both branches, copying the selected value bit for bit.
 pub fn Mask.where<T: Element + Copy + std.Storable>(m: Mask, yes: View<T>, no: View<T>) -> Tensor<T> fails { Error } {
     let both = broadcast_shape(yes.shape(), no.shape())?

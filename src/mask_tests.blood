@@ -206,3 +206,48 @@ test "compare and where match individual values and bits across rows and tails" 
     generated_mask_rows<f32>(mut t)?
     generated_mask_rows<f64>(mut t)?
 }
+
+test "and, or, xor and not follow their truth tables" {
+    let a = Mask.from_vec([4], [false, false, true, true])?
+    let b = Mask.from_vec([4], [false, true, false, true])?
+    assert a.and(b)?.as_slice().to_vec() == [false, false, false, true]
+    assert a.or(b)?.as_slice().to_vec() == [false, true, true, true]
+    assert a.xor(b)?.as_slice().to_vec() == [false, true, true, false]
+    assert a.not().as_slice().to_vec() == [true, true, false, false]
+}
+
+test "combined masks broadcast in both directions" {
+    let column = Mask.from_vec([2, 1], [true, false])?
+    let row = Mask.from_vec([3], [true, false, true])?
+    for m in [column.and(row)?, row.and(column)?] {
+        assert m.shape().to_vec() == [2, 3]
+        assert m.as_slice().to_vec() == [true, false, true, false, false, false]
+    }
+    for m in [column.or(row)?, row.or(column)?] {
+        assert m.as_slice().to_vec() == [true, true, true, true, false, true]
+    }
+    for m in [column.xor(row)?, row.xor(column)?] {
+        assert m.as_slice().to_vec() == [false, true, false, true, false, true]
+    }
+    let wide = Mask.from_vec([2], [true, false])?
+    assert (try wide.and(row)) is .Err(.Broadcast)
+    assert (try wide.or(row)) is .Err(.Broadcast)
+    assert (try row.xor(wide)) is .Err(.Broadcast)
+}
+
+test "combined masks accept scalars and empty masks" {
+    let yes = Mask.from_vec([], [true])?
+    let no = Mask.from_vec([], [false])?
+    assert yes.and(no)?.shape().len() == 0
+    assert !yes.and(no)?.get([])? && yes.or(no)?.get([])? && yes.xor(no)?.get([])?
+    assert no.not().get([])? && no.not().shape().len() == 0
+    let row = Mask.from_vec([2], [true, false])?
+    assert yes.xor(row)?.as_slice().to_vec() == [false, true]
+    assert row.and(no)?.count_true() == 0
+
+    let empty = Mask.from_vec([0, 2], [])?
+    for m in [empty.and(row)?, row.or(empty)?, empty.xor(yes)?, empty.not()] {
+        assert m.shape().to_vec() == [0, 2] && m.len() == 0
+    }
+    assert (try empty.and(Mask.from_vec([3], [true, true, true])?)) is .Err(.Broadcast)
+}

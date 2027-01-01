@@ -326,6 +326,8 @@ Build a mask from your own booleans with
 | Mask operation | Result |
 |---|---|
 | `m.where(yes, no)?` | A tensor that takes `yes` where the mask is true and `no` elsewhere. All three broadcast. The value not chosen has no effect, even if it is NaN. |
+| `a.and(b)?`, `a.or(b)?`, `a.xor(b)?` | A mask that is true where both, at least one or exactly one of two masks is true. Shapes broadcast. |
+| `m.not()` | A mask that is true where `m` is false. |
 | `m.any()`, `m.all()`, `m.count_true()`, `m.len()` | Summaries over all entries, and their number. For an empty mask `any` is false and `all` is true. |
 | `m.any_axis(axis, dims)?`, `m.all_axis(axis, dims)?` | A mask with one entry per group. Pass `.Keep` to retain the axis. For an empty group `any_axis` is false and `all_axis` is true. |
 | `m.count_true_axis(axis, dims)?` | The number of true entries in each group, as `Indices`. |
