@@ -3045,3 +3045,13 @@ new programs took turns. The first two rows are from `benchmarks.layers.main`, a
 
 Batch normalization now takes 0.30 to 0.68 times the time of the plain formula, by the medians. The limit was 1.5. Groups or rows of only a few neighbours gain least, because
 they are added one value at a time. The time for rows of three also changes by up to a factor of two with the order of the calls in a program.
+
+## 2026-12-31 · Graph rules for hyperbolic and inverse trigonometric math
+
+- Added graph methods for the six elementwise math functions. Their backward
+  rules use ordinary graph operations, so higher derivatives use the same rules.
+  Inverse sine and cosine use `sqrt((1 - x) (1 + x))` in the denominator, which keeps its digits close to an endpoint; this gives the
+  documented infinite slope at the endpoints and NaN outside the domain.
+- Added finite difference checks for first and second derivatives, and
+  independent NumPy gradient comparisons in both element types. The checks use
+  moderate inputs inside the inverse trigonometric domain.

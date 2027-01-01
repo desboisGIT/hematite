@@ -124,15 +124,19 @@ def check_products(out, worst):
 
 def check_math(out, worst):
     for case in range(CASES):
-        a, b, w = (next(out) for _ in range(3))
-        assert a.dtype == b.dtype == w.dtype == np.dtype("f8" if case % 2 == 0 else "f4")
-        assert a.shape == b.shape == w.shape
+        a, b, w, inside = (next(out) for _ in range(4))
+        assert a.dtype == b.dtype == w.dtype == inside.dtype == np.dtype("f8" if case % 2 == 0 else "f4")
+        assert a.shape == b.shape == w.shape == inside.shape
         x = a.astype(np.float64)
+        z = inside.astype(np.float64)
         rules = {
             "exp": np.exp(x), "expm1": np.exp(x), "log": 1 / x,
             "log1p": 1 / (1 + x), "sqrt": 0.5 / np.sqrt(x),
             "sin": np.cos(x), "cos": -np.sin(x), "tan": 1 / np.cos(x)**2,
             "abs": np.sign(b), "clip": np.abs(b) <= 0.5,
+            "tanh": 1 - np.tanh(z)**2, "sinh": np.cosh(z), "cosh": np.sinh(z),
+            "asin": 1 / np.sqrt(1 - z**2), "acos": -1 / np.sqrt(1 - z**2),
+            "atan": 1 / (1 + z**2),
         }
         for name, slope in rules.items():
             got = next(out)
