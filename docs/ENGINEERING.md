@@ -3785,3 +3785,32 @@ function is in the survey. Across 336 cases the median ratio was 0.99 and
 1.01 with the order reversed. Individual times varied by more than 5%.
 For example, taking rows of a 1024 square f64 matrix took twice as long in
 the first run and 0.98 times as long in the repeat.
+
+## 2027-01-02 · Copy and fill whole rows (#37)
+
+Joins append dense blocks straight into reserved space. Other layouts need
+one offset per row. A stack on the last axis interleaves those rows.
+Assignment checks the strides after broadcasting. A repeated value fills
+a row. A separate path for columns did not help. Reusing the sliced view
+instead of cloning each layout cut a two-value column fill from 85 to 56 ns.
+
+Apple M4, one thread, Blood 0.0.30 release and NumPy 2.6.0. Median µs of
+18 samples, reversing the order each round. Each input is 1024 × 1024.
+Joins use two inputs. Step two skips alternate columns on both sides.
+
+| Call | f32 before | After | NumPy | f64 before | After | NumPy |
+|---|---:|---:|---:|---:|---:|---:|
+| Assign dense | 57.7 | 57.5 | 58.0 | 131 | 127 | 121 |
+| Assign step two | 1660 | 477 | 136 | 1664 | 476 | 168 |
+| Assign transpose | 3439 | 942 | 841 | 3466 | 1057 | 864 |
+| Assign scalar | 3379 | 44 | 35 | 3382 | 113 | 112 |
+| Fill all | 1443 | 46 | 37 | 1440 | 113 | 112 |
+| Fill column | 2.78 | 2.73 | 2.96 | 3.44 | 3.42 | 3.31 |
+| Concatenate 0 | 4458 | 126 | 126 | 4507 | 339 | 343 |
+| Concatenate 1 | 4482 | 135 | 383 | 4471 | 311 | 833 |
+| Stack 0 | 4460 | 126 | 109 | 4460 | 341 | 307 |
+| Stack 1 | 4472 | 138 | 327 | 4473 | 293 | 816 |
+
+All medians also improved at 2 × 4 and 32 × 32. Step two in f32 still
+took 3.5 times NumPy's time on the large array. Generated tests compare
+each path with single values, including NaN payloads.
