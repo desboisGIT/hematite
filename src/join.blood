@@ -56,13 +56,33 @@ priv fn join_views<T: Element + Copy + std.Storable>(xs: [View<T>], axis: i64, i
     let count = volume(dims)?
     let data = Vec.with_capacity<T>(count)
     // Each outer coordinate contributes one logical block from each input.
-    if count > 0 {
+    if count > 0 && at == rank && rank > 0 {
+        // Stacking after the last axis interleaves the inputs within each row.
+        let n = dims[rank - 1]
+        let rows = Vec.with_capacity<Row<T>>(xs.len())
+        for i in 0..xs[0].len() / n {
+            rows.clear()
+            for x in xs { rows.push(logical_row(x, i)) }
+            for j in 0..n { for r in rows { data.push(scalar(r, j)) } }
+        }
+    } else if count > 0 {
         let outer = volume(dims.view_of()[0..at])?
         for i in 0..outer {
             for x in xs {
                 let block = x.len() / outer
-                let first = i * block
-                for j in 0..block { data.push(flat(x, first + j)) }
+                if block == 0 { continue }
+                if dense_steps(x.shape()[at..], x.strides()[at..]) {
+                    let first = offset_at(x.layout.base, x.shape()[0..at], x.strides(), i)
+                    data.items.copy_from_slice(data.len(), x.data, first.to_u64(), block)
+                } else {
+                    let n = x.shape()[rank - 1]
+                    let rows = block / n
+                    for j in 0..rows {
+                        let r = logical_row(x, i * rows + j)
+                        if r.step == 1 || n >= 16 { append_row(mut data, r, n) }
+                        else { for k in 0..n { data.push(scalar(r, k)) } }
+                    }
+                }
             }
         }
     }

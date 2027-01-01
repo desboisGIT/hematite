@@ -1,0 +1,82 @@
+namespace hematite
+
+// Read each input back out of the result, including interleaved stacks.
+priv fn check_joins<T: Element + Copy + std.Storable>(xs: [View<T>]) fails { Error } {
+    let rank = xs[0].rank()
+    for axis in 0..rank + 1 {
+        let at = axis.to_i64()
+        let s = stack(xs, at)?
+        for k in 0..xs.len() {
+            let part = s.select(at, k.to_i64())?
+            assert part.shape() == xs[k].shape()
+            for j in 0..part.len() { assert same_value(flat(part, j), flat(xs[k], j)) }
+        }
+        if axis == rank { continue }
+        let c = concatenate(xs, at)?
+        let start = 0i64
+        for x in xs {
+            let stop = start + x.shape()[axis].to_i64()
+            let part = c.slice(at, Slice { start: .Some(start), stop: .Some(stop) })?
+            assert part.shape() == x.shape()
+            for j in 0..part.len() { assert same_value(flat(part, j), flat(x, j)) }
+            start = stop
+        }
+    }
+}
+
+// Use a slice of numbered positions to check every write and every untouched bit.
+priv fn check_writes<T: Element + Copy + std.Storable>(shape: [u64], slices: [Slice], x: View<T>, value: T) fails { Error } {
+    let numbers = Tensor.iota<f64>(shape)?
+    let positions = numbers.view()
+    for i in 0..slices.len() { positions = positions.slice(i.to_i64(), slices[i])? }
+    let source = x.broadcast_to(positions.shape())?
+    let dst = Tensor.zeros<T>(shape)?
+    let want = Tensor.zeros<T>(shape)?
+    dst.assign(slices, x)?
+    for i in 0..positions.len() { want.data[flat(positions, i).to_u64()] = flat(source, i) }
+    assert dst.to_npy()? == want.to_npy()?
+    dst.fill(slices, value)?
+    for i in 0..positions.len() { want.data[flat(positions, i).to_u64()] = value }
+    assert dst.to_npy()? == want.to_npy()?
+}
+
+priv fn check_row_copies<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let one = random_bits<T>([], mut t)?
+    let value = one.data[0]
+    for rank in 1..4u64 {
+        for n in [0u64, 1, 17 + t.pick(6)] {
+            let dims = [2u64, 3, n]
+            let shape = dims[3 - rank..]
+            let a = random_bits<T>(shape, mut t)?
+            let last = rank.to_i64() - 1
+            let rev = a.slice(last, Slice { step: -1 })?
+            check_joins([a.view(), a.slice(last, Slice { step: -1 })?, one.broadcast_to(shape)?])?
+            check_writes(shape, [], rev, value)?
+            check_writes(shape, [], one.view(), value)?
+            let cuts = Vec.filled(rank, Slice {})
+            cuts[rank - 1] = Slice { step: -1 }
+            check_writes(shape, cuts, a.view(), value)?
+            cuts[rank - 1] = Slice { stop: .Some(1) }
+            check_writes(shape, cuts, one.view(), value)?
+            cuts[rank - 1] = Slice { step: -2 }
+            let even = a.slice(last, Slice { step: 2 })?
+            check_writes(shape, cuts, even, value)?
+            check_joins([even.slice(0, Slice {})?, even.slice(last, Slice { step: -1 })?])?
+            if rank > 1 {
+                let tr = a.transpose()?
+                check_joins([tr.slice(0, Slice {})?, tr.slice(0, Slice { step: -1 })?])?
+                check_writes(tr.shape(), [], tr, value)?
+                let tail = Slice { start: .Some(1) }
+                let x = a.slice(last, tail)?
+                check_joins([x.slice(0, Slice {})?, x.slice(0, Slice { step: -1 })?])?
+                cuts[rank - 1] = tail
+                cuts[0] = Slice { step: -1 }
+                check_writes(shape, cuts, x, value)?
+                check_writes(shape, cuts, one.view(), value)?
+            }
+        }
+    }
+}
+
+test "row copies keep f32 bits" (seed: u64, mut t: std.Tape) { check_row_copies<f32>(mut t)? }
+test "row copies keep f64 bits" (seed: u64, mut t: std.Tape) { check_row_copies<f64>(mut t)? }
