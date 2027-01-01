@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- New: `solve`, `inverse`, `cholesky`, `qr`, `svd` and `eigen_symmetric` take stacks of matrices, with any number of leading axes, like NumPy 2. `solve` broadcasts
+  them. Each result has the bits of a call with that matrix alone. On an Apple M4, 1000 systems of 3 × 3 take about two fifths of the time of a loop, and of NumPy's time.
+  No stack we measured took more than twice NumPy's time. See [the API](docs/API.md#stacks-of-matrices). `cholesky` of one matrix is faster too, by about a quarter with 32 to 128 rows.
 - New: `Graph.attention`, scaled dot-product attention with an optional mask, for any number of heads, and `Mask.causal` for texts. A query that may attend to
   nothing gives zeros. [The guide](docs/TRAINING.md#use-attention) shows several heads, and [an example](examples/recall.blood) shows what attention changes.
 - New: `Graph.batch_norm` for training, which also gives the mean and variance of the batch, and `Graph.batch_norm_saved` for use after training. See

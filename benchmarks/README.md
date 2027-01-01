@@ -164,6 +164,44 @@ blood build --release --frozen benchmarks.factor.main -o build/factor
 python benchmarks/factor.py build/factor.json
 ```
 
+## Stacks of matrices
+
+Median ms for 1000 square f64 matrices on an Apple M4 with one thread. "Loop" makes one call for each matrix with the version before stacks and joins the results.
+"Stack" is one call. NumPy 2.6.0 uses Apple's Accelerate. 15 samples for each number, and 5 for 32 rows. Another program may have been running.
+[The raw results](results/apple-m4-stacks.json) have f32 too, where no stack takes more than 1.80 times NumPy's time.
+
+| Call | Rows | Loop | Stack | NumPy | Stack / loop | Stack / NumPy |
+|---|---:|---:|---:|---:|---:|---:|
+| solve | 3 | 0.262 | 0.096 | 0.236 | 0.36 | 0.41 |
+| solve | 4 | 0.323 | 0.145 | 0.313 | 0.45 | 0.46 |
+| solve | 8 | 0.665 | 0.494 | 0.658 | 0.74 | 0.75 |
+| solve | 32 | 4.451 | 4.469 | 6.120 | 1.00 | 0.73 |
+| inverse | 3 | 0.229 | 0.089 | 0.252 | 0.39 | 0.35 |
+| inverse | 4 | 0.286 | 0.147 | 0.342 | 0.51 | 0.43 |
+| inverse | 8 | 0.665 | 0.537 | 0.747 | 0.81 | 0.72 |
+| inverse | 32 | 7.099 | 6.904 | 9.685 | 0.97 | 0.71 |
+| cholesky | 3 | 0.083 | 0.024 | 0.052 | 0.29 | 0.46 |
+| cholesky | 4 | 0.099 | 0.040 | 0.076 | 0.41 | 0.53 |
+| cholesky | 8 | 0.255 | 0.153 | 0.213 | 0.60 | 0.72 |
+| cholesky | 32 | 3.255 | 1.789 | 1.481 | 0.55 | 1.21 |
+| eigen_symmetric | 3 | 0.693 | 0.602 | 0.789 | 0.87 | 0.76 |
+| eigen_symmetric | 4 | 1.175 | 1.066 | 1.099 | 0.91 | 0.97 |
+| eigen_symmetric | 8 | 4.083 | 3.976 | 2.953 | 0.97 | 1.35 |
+| eigen_symmetric | 32 | 56.052 | 54.933 | 43.240 | 0.98 | 1.27 |
+| svd | 3 | 1.012 | 0.915 | 2.207 | 0.90 | 0.41 |
+| svd | 4 | 1.627 | 1.520 | 2.837 | 0.93 | 0.54 |
+| svd | 8 | 5.677 | 5.611 | 6.391 | 0.99 | 0.88 |
+| svd | 32 | 93.981 | 94.613 | 70.613 | 1.01 | 1.34 |
+| qr | 3 | 0.415 | 0.362 | 0.500 | 0.87 | 0.72 |
+| qr | 4 | 0.528 | 0.478 | 0.640 | 0.91 | 0.75 |
+| qr | 8 | 1.265 | 1.241 | 1.369 | 0.98 | 0.91 |
+| qr | 32 | 20.493 | 20.416 | 11.100 | 1.00 | 1.84 |
+
+```sh
+blood build --release --frozen benchmarks.stacks.main -o build/stacks
+python benchmarks/stacks.py build/stacks.json
+```
+
 ## exp, log, sin and cos
 
 v0.5.1 on an Apple M4 with one thread, against NumPy 2.6.0 and raw Blood. Median µs for one call on n × n values from 0.01 to 12.4,

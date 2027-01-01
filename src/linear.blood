@@ -22,11 +22,12 @@ priv fn stack_of<T: Element + Copy + std.Storable>(a: View<T>) -> Stack {
     Stack { lead: a.shape()[0..last - 1].to_vec(), count: if a.is_empty() { 0 } else { a.len() / (rows * columns) }, rows, columns }
 }
 
-// The shape of a result with `own` axes for each matrix.
-priv fn Stack.shape(m: Stack, own: [u64]) -> Vec<u64> {
-    let out = m.lead.clone()
-    for d in own { out.push(d) }
-    out
+// A result with `own` axes for each matrix.
+priv fn Stack.result<T: Element + Copy + std.Storable>(m: Stack, own: [u64], move data: Vec<f64>) -> Tensor<T> fails { Error } {
+    if m.lead.is_empty() { return rounded(own, data)? }
+    let shape = m.lead.clone()
+    for d in own { shape.push(d) }
+    rounded(shape, data)?
 }
 
 priv fn refusal(e: linalg.Error) -> Error {
@@ -56,6 +57,7 @@ priv fn only_matrix<T: Element + Copy + std.Storable>(a: View<T>) fails { Error 
 
 // Matrix i of a stack that is not empty.
 priv fn one_matrix<T: Element + Copy + std.Storable>(a: View<T>, i: u64) -> Vec<f64> {
+    if a.rank() == 2 { return widened(a) }
     let lead = a.rank() - 2
     let own = a.shape()[lead..]
     let base = offset_at(a.layout.base, a.shape()[0..lead], a.strides(), i)
@@ -72,11 +74,13 @@ priv fn lower_triangles<T: Element + Copy + std.Storable>(a: View<T>) -> Vec<f64
     let n = m.rows
     if n != m.columns { fail .NotSquare { rows: n, columns: m.columns } }
     let data = widened(a)
-    for r in 0..m.count * n {
-        let i = r % n
-        let row = data.slice_mut(r * n, (r + 1) * n)
-        for j in 0..i + 1 { if !row[j].is_finite() { fail .NotFinite } }
-        for j in i + 1..n { row[j] = 0.0 }
+    for k in 0..m.count {
+        for i in 0..n {
+            let at = (k * n + i) * n
+            let row = data.slice_mut(at, at + n)
+            for j in 0..i + 1 { if !row[j].is_finite() { fail .NotFinite } }
+            for j in i + 1..n { row[j] = 0.0 }
+        }
     }
     data
 }
@@ -97,7 +101,7 @@ priv fn rounded<T: Element + Copy + std.Storable>(shape: [u64], move data: Vec<f
 // Solvers store vectors as rows. Append them as columns, for one of `times` matrices.
 priv fn keep_columns(mut out: Vec<f64>, rows: [f64], count: u64, size: u64, times: u64) {
     if out.is_empty() { out.reserve(times * rows.len()) }
-    for j in 0..size { for i in 0..count { out.push(rows[i * size + j]) } }
+    for j in 0..size { append_row(mut out, Row { data: rows, base: j.to_i64(), step: size.to_i64() }, count) }
 }
 
 /// Solve a x = b for a square matrix or a stack of them. `b` is one vector for every matrix when it has one axis. Otherwise it
@@ -107,6 +111,12 @@ pub fn View.solve<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> T
     check_square(a)?
     let n = a.shape()[a.rank() - 1]
     let axis = right_side(b, n)?
+    if a.rank() == 2 && axis == 0 {
+        let x = widened(b)
+        let first = [0u64]
+        if n != 0 { solve_all(a, 1, mut x, first[0..if x.is_empty() { 0 } else { 1 }])? }
+        return rounded(b.shape(), x)?
+    }
     let lead = a.shape()[0..a.rank() - 2]
     let count = volume(lead)?
     let shape = broadcast_shape(lead, b.shape()[0..axis])?
@@ -116,19 +126,23 @@ pub fn View.solve<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> T
     let stack = shape.clone()
     for d in b.shape()[axis..] { shape.push(d) }
     let x = widened(b.broadcast_to(shape)?)
-    // Without columns there is nothing to find, but a singular matrix is still refused.
     if sides != 0 && n != 0 {
-        let columns = if b.rank() == 1 { 1 } else { shape[shape.len() - 1] }
-        // The matrix of each right side.
-        let owners = Vec.from_fn(if columns == 0 { 0 } else { sides }, |i| offset_at(0, stack, Axes.view_of(steps), i).to_u64())
-        let done = if n < LU_FROM {
-            try solve_stack(mut widened(a), n, mut x, columns, owners)
-        } else {
-            try solve_large_stack(count, |k| one_matrix(a, k), n, mut x, columns, owners)
-        }
-        if done is .Err(e) { fail refusal(e) }
+        let owners = Vec.from_fn(if x.is_empty() { 0 } else { sides }, |i| offset_at(0, stack, Axes.view_of(steps), i).to_u64())
+        solve_all(a, count, mut x, owners)?
     }
     rounded(shape, x)?
+}
+
+// Solve for the right sides in x, each with its matrix in `owners`. Without columns there are none, but a singular matrix is still refused.
+priv fn solve_all<T: Element + Copy + std.Storable>(a: View<T>, count: u64, mut x: Vec<f64>, owners: [u64]) fails { Error } {
+    let n = a.shape()[a.rank() - 1]
+    let columns = if owners.is_empty() { 0 } else { x.len() / (owners.len() * n) }
+    if n < LU_FROM {
+        let data = widened(a)
+        solve_stack(mut data, n, mut x, columns, owners) catch { e => fail refusal(e) }
+    } else {
+        solve_large_stack(count, |k| one_matrix(a, k), n, mut x, columns, owners) catch { e => fail refusal(e) }
+    }
 }
 
 // For the graph, whose gradient rule knows one system only.
@@ -217,6 +231,11 @@ pub fn View.qr<T: Element + Copy + std.Storable>(a: View<T>) -> Qr<T> fails { Er
     check_matrices(a)?
     let m = stack_of(a)
     let few = std.num.min(m.rows, m.columns)
+    // The short way for one matrix. The loop takes up to a tenth longer on the smallest ones.
+    if a.rank() == 2 {
+        let f = linalg.qr(widened(a), m.rows, m.columns, false)
+        return Qr { q: rounded([m.rows, few], f.q)?, r: rounded([few, m.columns], f.r)? }
+    }
     let q: Vec<f64> = []
     let r: Vec<f64> = []
     for i in 0..m.count {
@@ -225,7 +244,7 @@ pub fn View.qr<T: Element + Copy + std.Storable>(a: View<T>) -> Qr<T> fails { Er
         keep_result(mut q, move left, m.count)
         keep_result(mut r, move right, m.count)
     }
-    Qr { q: rounded(m.shape([m.rows, few]), q)?, r: rounded(m.shape([few, m.columns]), r)? }
+    Qr { q: m.result([m.rows, few], q)?, r: m.result([few, m.columns], r)? }
 }
 
 /// Result of `svd`. A stack of matrices keeps its leading axes before these shapes.
@@ -254,7 +273,7 @@ pub fn View.svd<T: Element + Copy + std.Storable>(a: View<T>) -> Svd<T> fails { 
         keep_result(mut values, move own, m.count)
         keep_result(mut vt, move right, m.count)
     }
-    Svd { u: rounded(m.shape([m.rows, few]), u)?, values: rounded(m.shape([few]), values)?, vt: rounded(m.shape([few, m.columns]), vt)? }
+    Svd { u: m.result([m.rows, few], u)?, values: m.result([few], values)?, vt: m.result([few, m.columns], vt)? }
 }
 
 /// Result of `eigen_symmetric`. A stack of matrices keeps its leading axes before these shapes.
@@ -279,5 +298,5 @@ pub fn View.eigen_symmetric<T: Element + Copy + std.Storable>(a: View<T>) -> Eig
         keep_result(mut values, move own, m.count)
         keep_columns(mut vectors, rows, n, n, m.count)
     }
-    Eigen { values: rounded(m.shape([n]), values)?, vectors: rounded(a.shape(), vectors)? }
+    Eigen { values: m.result([n], values)?, vectors: rounded(a.shape(), vectors)? }
 }

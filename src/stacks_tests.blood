@@ -299,6 +299,12 @@ test "empty stacks and stacks of empty matrices keep their shapes and do no work
     assert Tensor.ones<f64>([1, 3, 3])?.view().solve(none.view())?.shape() == [0, 3, 1]
     assert (try Tensor.full<f64>([3, 3], std.f64.NAN)?.view().solve(none.view())) is .Err(.NotFinite)
     assert definite([2], 3, 1)?.view().solve(Tensor.zeros<f64>([5, 1, 3, 0])?.view())?.shape() == [5, 2, 3, 0]
+    // One matrix without right sides is still looked at.
+    for n in [3u64, 20] {
+        let empty = Tensor.zeros<f64>([n, 0])?
+        assert (try Tensor.ones<f64>([n, n])?.view().solve(empty.view())) is .Err(.Singular)
+        assert Tensor.eye<f64>(n)?.view().solve(empty.view())?.shape() == [n, 0]
+    }
 }
 
 test "the graph refuses stacks in solve and cholesky, whose gradients need one matrix" {

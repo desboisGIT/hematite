@@ -208,14 +208,14 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 |---:|---|---|---|
 | 2 | `np.dot(a, b)` | `a.matmul(b)?` | For matrices. Higher ranks broadcast batches. Requires a BLAS provider. |
 | 19 | `np.diag(a)` | [#5](https://github.com/desboisGIT/hematite/issues/5) | Planned for extracting the main diagonal. Construction from a vector is separate. |
-| 28 | `np.linalg.inv(a)` | `a.inverse()?` | One square matrix. An exact zero pivot gives an error. |
-| 45 | `np.linalg.solve(a, x)` | `a.solve(x)?` | One square system. A vector or matrix can be the right side. |
+| 28 | `np.linalg.inv(a)` | `a.inverse()?` | One square matrix or a stack. An exact zero pivot gives an error. |
+| 45 | `np.linalg.solve(a, x)` | `a.solve(x)?` | One square system or a stack, with the shape rules of NumPy 2. |
 | 49 | `np.linalg.pinv(a)` | `a.least_squares(hematite.Tensor.eye<f64>(a.shape()[0])?.view())?.x` | Solve against the identity. Rank cutoffs may differ. |
 | 55 | `np.outer(x, y)` | `x.expand_dims(1)?.mul(y)?` | Broadcast two vectors. NumPy flattens higher ranks. |
 | 69 | `np.linalg.matrix_rank(a)` | `a.least_squares(x)?.rank` | Also solves a system. Supply a compatible right side. Cutoffs may differ. |
 | 82 | `np.kron(a, b)` | [#110](https://github.com/desboisGIT/hematite/issues/110) | No Kronecker product. |
-| 88 | `np.linalg.svd(a, compute_uv=False)` | `a.svd()?.values` | Also computes thin factors. Singular values descend. |
-| 95 | `np.linalg.cholesky(a)` | `a.cholesky()?` | Lower factor only. Ignores the upper triangle. |
+| 88 | `np.linalg.svd(a, compute_uv=False)` | `a.svd()?.values` | Also computes thin factors. Singular values descend. Takes stacks. |
+| 95 | `np.linalg.cholesky(a)` | `a.cholesky()?` | Lower factor only. Ignores the upper triangle. Takes stacks. |
 | 98 | `np.linalg.det(a)` | `a.determinant()?` | One square matrix. No batch axes. |
 | 100 | `np.linalg.norm(x)` | [#7](https://github.com/desboisGIT/hematite/issues/7) | Vector norms only. Matrix norms need separate rules. |
 

@@ -3045,3 +3045,40 @@ new programs took turns. The first two rows are from `benchmarks.layers.main`, a
 
 Batch normalization now takes 0.30 to 0.68 times the time of the plain formula, by the medians. The limit was 1.5. Groups or rows of only a few neighbours gain least, because
 they are added one value at a time. The time for rows of three also changes by up to a factor of two with the order of the calls in a program.
+
+## Stacks of matrices (#176)
+
+`solve`, `inverse`, `cholesky`, `qr`, `svd` and `eigen_symmetric` take any number of leading axes. [The API](API.md#stacks-of-matrices) has the rules, and
+[the table](../benchmarks/README.md#stacks-of-matrices) the times.
+
+### Decisions
+
+- **The rules of NumPy 2 for right sides.** Only a `b` with one axis is a vector. NumPy 1 guessed from the number of axes, so the meaning of `[3, 3]` depended on `a`.
+- **Small matrices are factored in place.** `solve` and `inverse` below 16 rows and `cholesky` below 20 now run in [factor.blood](../src/factor.blood), with the steps of
+  blood-numerics. Those calls took memory for each matrix, which was most of the time for 3 rows. A test compares the bits of both for generated matrices.
+- **One factorization for each matrix of `a`** in `solve`, also when many right sides share it.
+- **Larger matrices are loaded one at a time** in `solve` and `inverse`, so a stack does not need a second copy of everything.
+- **One bad matrix refuses the call.** A result with NaN for that matrix would hide the error.
+- **An empty stack does no work**, so a singular matrix that no right side uses is not reported. A system without columns is still checked, as before.
+- **The graph refuses stacks**, with the same errors as before. Its gradient rules know one matrix, and would have been wrong without notice.
+
+### What did not work
+
+- We first copied the whole stack to f64 for every function. With 32 rows, `solve` and `inverse` then took about 4% longer than a loop, because of the new memory.
+- The code for stacks made single calls on 3 and 4 rows up to 16% slower, by 10 to 40 ns. One matrix now skips the work on leading axes.
+
+### Tests
+
+- Generated stacks with up to three leading axes, in f32 and f64, are compared with single calls bit for bit: gaps, offsets, reversed and exchanged axes, axes of length one,
+  broadcasting, and sizes around every change of method. Gaps hold NaN, so a wrong read is refused.
+- The old and the new version gave the same bytes for `solve`, `inverse`, `cholesky`, `eigen_symmetric` and `svd` of 528 single inputs, errors included.
+- `validation/linear.py` compares 160 stacks with NumPy, empty ones included. The largest error is 1.3 units of precision times the longer side and the condition number.
+- We planted 31 faults in the final code. One passed: a single singular matrix without right sides was accepted. Three passed in an earlier version: a wrong scale,
+  right sides given to the wrong large matrix, and a pivot whose inverse is infinite. Each has a test now, and all are caught.
+
+### Times
+
+On an Apple M4, no stack took more than 1.01 times the loop or 1.84 times NumPy, by the medians. That largest ratio is `qr` with 32 rows, whose code has not changed.
+Single calls took between 0.68 and 1.05 times the time of before, except `qr` of one 4 × 4 f64 matrix. It took 8% longer in one program and the same time in another, with the same code.
+
+Not checked: Linux, Intel and AMD processors, and the time of stacks with more than 32 rows or with strides.

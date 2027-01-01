@@ -76,6 +76,7 @@ Already done:
 - Views of up to four axes without an allocation, so small arrays are faster.
 - [Tables of numbers as text](API.md#tables-as-text), such as CSV files, read straight into an array and written.
 - Unique values with counts, set operations and histograms.
+- Faster equations and factorizations on larger matrices, and [stacks of matrices](API.md#stacks-of-matrices) in one call.
 - Interpolation, convolution and correlation of vectors, weighted averages and the trapezoid rule.
 - Gradients of `einsum`, variances and standard deviations, running totals, and `maximum` and `minimum` of two arrays.
 - [Attention](TRAINING.md#use-attention) with masks, and [batch normalization](TRAINING.md#use-batch-normalization) for training and afterwards.

@@ -682,15 +682,15 @@ priv fn factor_determinant(move a: Vec<f64>, n: u64) -> f64 {
 @overflow(wrap)
 priv fn factor_cholesky(mut a: Vec<f64>, n: u64) fails { linalg.Error } {
     let size = n * n
-    let turned: Vec<f64> = []
+    let count = a.len() / size
+    if n < CHOLESKY_FROM {
+        for at in 0..count { cholesky_small(mut a[at * size..(at + 1) * size], n)? }
+        return
+    }
+    let turned = Vec.filled(size, 0.0f64)
     let w = new_panels()
-    for at in 0..a.len() / size {
+    for at in 0..count {
         let x = a.slice_mut(at * size, (at + 1) * size)
-        if n < CHOLESKY_FROM {
-            cholesky_small(mut x, n)?
-            continue
-        }
-        if turned.is_empty() { turned = Vec.filled(size, 0.0) }
         turn_lower(x, n, mut turned, true)
         cholesky_upper(mut turned, n, 0, n, mut w)?
         turn_lower(turned, n, mut x, false)
