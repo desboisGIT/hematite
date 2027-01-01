@@ -3141,3 +3141,8 @@ NumPy's time: 0.19 and 0.22 with 8 × 8 values in f32 and f64, 0.07 and 0.11 wit
 other. It now says so and stops. The speed of 0.0.30 against 0.0.28 is not measured yet.
 
 v0.2.0 does not compile on 0.0.30 either, so `validation/migration.py` now compares with its recorded output, in `validation/v0.2.0-output.json`.
+
+## 2027-01-01 · The speed record compares with v0.5.2
+
+`make benchmark` runs on `main` only, so the pull request for Blood 0.0.30 did not show that it failed: it rebuilt v0.3.0, which newer Blood refuses.
+It now rebuilds v0.5.2 and changes only the pin of the Blood version there. Both sides use one compiler, so the ratios show our own changes.
