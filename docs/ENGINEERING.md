@@ -3785,3 +3785,26 @@ function is in the survey. Across 336 cases the median ratio was 0.99 and
 1.01 with the order reversed. Individual times varied by more than 5%.
 For example, taking rows of a 1024 square f64 matrix took twice as long in
 the first run and 0.98 times as long in the repeat.
+
+## 2027-01-02 · SIMD for abs, sqrt and clip (#39)
+
+Process 16 values at a time, two f32 vectors or four f64 vectors. Gather strided rows in blocks.
+Sharing a buffer with the tail made the compiler store each block on the stack first.
+Separate buffers cut f64 abs from 256 to 139 µs. Adding negative zero failed to quiet signaling
+f32 NaNs in release builds. Select x + x for NaNs in abs and clip. Strict comparisons preserve ties.
+Direct f32 sqrt matched the old f64 calculation on 65,537 random bit patterns and special values.
+
+Apple M4, one thread, Blood 0.0.30 release and NumPy 2.6.0. Medians of 15 samples in three
+alternating runs. Each cell gives old / new / NumPy in µs.
+
+| Type and shape | abs | sqrt | clip |
+|---|---:|---:|---:|
+| f32 1 × 8 | 0.057 / 0.054 / 0.134 | 0.057 / 0.054 / 0.133 | 0.057 / 0.054 / 0.820 |
+| f64 1 × 8 | 0.060 / 0.055 / 0.135 | 0.059 / 0.054 / 0.133 | 0.059 / 0.055 / 0.685 |
+| f32 32 × 32 | 1.071 / 0.121 / 0.200 | 1.072 / 0.158 / 0.280 | 1.073 / 0.152 / 1.148 |
+| f64 32 × 32 | 1.093 / 0.159 / 0.289 | 1.095 / 0.306 / 0.415 | 1.093 / 0.208 / 1.104 |
+| f32 1024 × 1024 | 1041 / 74 / 71 | 1042 / 130 / 133 | 1041 / 117 / 267 |
+| f64 1024 × 1024 | 1044 / 139 / 139 | 1041 / 261 / 262 | 1041 / 138 / 396 |
+
+Times for exp, log, sin and cos stayed within 2% at 1024 × 1024. With eight f32 values,
+exp went from 59 to 62 ns. A second measurement also showed a small increase, from 60 to 63 ns.
