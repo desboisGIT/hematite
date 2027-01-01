@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- On an Apple M4, `rfft` on 128 rows of 256 f64 values went from 44.5 to 31.8 µs and `irfft` from 42.3 to 30.9 µs. See [the measurements](docs/ENGINEERING.md#short-real-fourier-transforms-191).
 - New: array methods can be called on a tensor without `.view()`, as in `phase.cos().scale(-0.5)?.shift(0.5)?`.
   Other array arguments still take views. Existing calls keep their meaning.
 - New: `solve`, `inverse`, `cholesky`, `qr`, `svd` and `eigen_symmetric` take stacks of matrices, with any number of leading axes, like NumPy 2. `solve` broadcasts

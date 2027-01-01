@@ -41,6 +41,8 @@ fn all<T: hematite.Element + Copy + std.Storable>(bytes: u64) needs { std.sys.Ho
     for n in [1024u64, 4096, 1000, 1009, 1048576] { measure<T>([n], 0, bytes, mut rng)? }
     measure<T>([1024, 1024], 1, bytes, mut rng)?
     measure<T>([1024, 1024], 0, bytes, mut rng)?
+    for n in [64u64, 128, 256, 512, 1024, 255, 1000, 1009] { measure<T>([128, n], 1, bytes, mut rng)? }
+    measure<T>([256, 128], 0, bytes, mut rng)?
 }
 
 pub fn main() fails { std.sys.IoError, hematite.Error } {

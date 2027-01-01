@@ -355,10 +355,14 @@ pub fn View.rfft<T: Element + Copy + std.Storable>(v: View<T>, axis: i64 = -1) -
     let lines = len / count
     let p = plan(size, if even { 2 } else { 1 })
     let wide: u64 = if lines >= 4 { 4 } else { 1 }
-    let w = line_buffers(std.num.max(line_length(size), count) * wide)
     let a = lines_along(v, i)
     let t = Target { size: count, inner: trailing(v.shape(), i) }
     let line: u64 = 0
+    if short_rows(lines, t.inner, n) {
+        line = real_rows(p, a, lines, mut done)
+        if line == lines { return done }
+    }
+    let w = line_buffers(std.num.max(line_length(size), count) * wide)
     while line < lines {
         let s: u64 = if lines - line >= 4 { 4 } else { 1 }
         let x = line_group(a, line, s)
@@ -397,11 +401,15 @@ pub fn Complex.irfft<T: Element + Copy + std.Storable>(z: Complex<T>, n: u64, ax
     let lines = len / n
     let p = plan(size, if even { 2 } else { 1 })
     let wide: u64 = if lines >= 4 { 4 } else { 1 }
-    let w = line_buffers(std.num.max(line_length(size), count) * wide)
     let (u, v) = (z.re.view(), z.im.view())
     let (a, b) = (lines_along(u, i), lines_along(v, i))
     let t = Target { size: n, inner: trailing(shape, i) }
     let line: u64 = 0
+    if short_rows(lines, t.inner, n) {
+        line = inverse_rows(p, a, b, lines, mut out)
+        if line == lines { return Tensor { data: out, dims: shape } }
+    }
+    let w = line_buffers(std.num.max(line_length(size), count) * wide)
     while line < lines {
         let s: u64 = if lines - line >= 4 { 4 } else { 1 }
         let (x, y) = (line_group(a, line, s), line_group(b, line, s))
@@ -504,4 +512,189 @@ pub fn Tensor.rfftfreq<T: Element + Copy + std.Storable>(n: u64, spacing: f64 = 
 /// The frequency of each number that `fft` returns for n values. The second half holds the negative frequencies. Like `np.fft.fftfreq`.
 pub fn Tensor.fftfreq<T: Element + Copy + std.Storable>(n: u64, spacing: f64 = 1.0) -> Tensor<T> fails { Error } {
     frequencies<T>(n, n, spacing, true)?
+}
+
+// At least two radix-four passes, then only fours and possibly a final two.
+// Leave the tail and any group with a nonfinite sum to the general path.
+priv fn short_rows(lines: u64, inner: u64, n: u64) -> bool {
+    lines >= 4 && inner == 1 && n >= 64 && n <= 1024 && (n & (n - 1)) == 0
+}
+
+// Four rows side by side, with the real and imaginary parts of each bin together.
+@inline(always)
+priv fn row_root(p: Plan, j: u64) -> Pair<Lane4> {
+    Pair { re: Lane.all<Lane4>(p.re[j]), im: Lane.all<Lane4>(p.im[j]) }
+}
+
+// Same butterfly and order as four_pass. The stride counts bins, each with four lanes.
+// Roots are for the full real length, so the first exponent is twice the group offset.
+@inline(always)
+@overflow(wrap)
+priv fn row_stage(p: Plan, s: u64, leg: u64, x: [Pair<Lane4>], mut y: [Pair<Lane4>]) {
+    for k in 0..leg / s {
+        let at = k * s
+        let w1 = row_root(p, 2 * at)
+        let w2 = row_root(p, 4 * at)
+        let w3 = row_root(p, 6 * at)
+        for q in 0..s {
+            let j = at + q
+            let (a, b) = (x[j], x[j + leg])
+            let (c, d) = (x[j + 2 * leg], x[j + 3 * leg])
+            let (e, f) = (pair_add(a, c), pair_sub(a, c))
+            let (g, h) = (pair_add(b, d), pair_sub(b, d))
+            let to = 4 * at + q
+            y[to] = pair_add(e, g)
+            if s == leg {
+                y[to + s] = pair_down(f, h)
+                y[to + 2 * s] = pair_sub(e, g)
+                y[to + 3 * s] = pair_up(f, h)
+            } else {
+                y[to + s] = pair_mul(pair_down(f, h), w1)
+                y[to + 2 * s] = pair_mul(pair_sub(e, g), w2)
+                y[to + 3 * s] = pair_mul(pair_up(f, h), w3)
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn row_passes(p: Plan, mut x: Vec<Pair<Lane4>>, mut y: Vec<Pair<Lane4>>) {
+    let leg = p.size / 4
+    // Give the compiler the two smallest loop counts. Later groups reuse each root at least 16 times.
+    row_stage(p, 1, leg, x, mut y)
+    row_stage(p, 4, leg, y, mut x)
+    let s: u64 = 16
+    while s <= leg {
+        row_stage(p, s, leg, x, mut y)
+        std.mem.swap(mut x, mut y)
+        s *= 4
+    }
+    if s < p.size {
+        last_two(mut x, s)
+    }
+}
+
+@overflow(wrap)
+priv fn last_two(mut x: [Pair<Lane4>], s: u64) {
+    for j in 0..s {
+        let (a, b) = (x[j], x[j + s])
+        x[j] = pair_add(a, b)
+        x[j + s] = pair_sub(a, b)
+    }
+}
+
+@inline(always)
+priv fn swapped(x: Pair<Lane4>) -> Pair<Lane4> { Pair { re: x.im, im: x.re } }
+
+// split_pair and join_pair on packed bins. Exchange real and imaginary parts on
+// the way into and out of the inverse, as run_passes does with its buffers.
+@inline(always)
+@overflow(wrap)
+priv fn row_split(p: Plan, mut z: [Pair<Lane4>], inverse: bool) {
+    let h = p.size
+    let zero = Lane.all<Lane4>(0.0)
+    let (a, b) = (z[0].re, if inverse { z[h].re } else { z[0].im })
+    if inverse {
+        z[0] = Pair { re: Lane.minus(a, b), im: Lane.plus(a, b) }
+    } else {
+        z[0] = Pair { re: Lane.plus(a, b), im: zero }
+        z[h] = Pair { re: Lane.minus(a, b), im: zero }
+    }
+    for k in 1..h / 2 + 1 {
+        let (x, y) = (z[k], z[h - k])
+        let w = row_root(p, k)
+        if inverse {
+            w.im = Lane.minus(zero, w.im)
+        } else {
+            x = pair_scale(x, Lane.all<Lane4>(0.5))
+            y = pair_scale(y, Lane.all<Lane4>(0.5))
+        }
+        let e = Pair { re: Lane.plus(x.re, y.re), im: Lane.minus(x.im, y.im) }
+        let o = Pair { re: Lane.minus(x.re, y.re), im: Lane.plus(x.im, y.im) }
+        let t = pair_mul(o, w)
+        let low = if inverse { pair_up(e, t) } else { pair_down(e, t) }
+        let high = if inverse { pair_down(e, t) } else { pair_up(e, t) }
+        high.im = Lane.minus(zero, high.im)
+        z[k] = if inverse { swapped(low) } else { low }
+        z[h - k] = if inverse { swapped(high) } else { high }
+    }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn put_square<T: Element + Copy + std.Storable>(mut out: Vec<T>, at: u64, n: u64, x: [simd<f64, 4>; 4]) {
+    let rows = square_turn(x)
+    for q in 0..4u64 { put_four(mut out, at + q * n, rows[q]) }
+}
+
+@overflow(wrap)
+priv fn real_rows<T: Element + Copy + std.Storable>(p: Plan, a: Along<T>, lines: u64, mut out: Complex<T>) -> u64 {
+    let h = p.size
+    let zero = Pair { re: Lane.all<Lane4>(0.0), im: Lane.all<Lane4>(0.0) }
+    let x = Vec.filled(h + 1, zero)
+    let y = Vec.filled(h + 1, zero)
+    let line: u64 = 0
+    while line + 4 <= lines {
+        let g = line_group(a, line, 4)
+        pack_rows(g, h, mut x)
+        row_passes(p, mut x, mut y)
+        row_split(p, mut x, false)
+        let start = line * (h + 1)
+        for q in 0..4u64 {
+            if !x[0].re.v.to_array()[q].is_finite() { return line }
+            out.re.data[start + q * (h + 1) + h] = Element.narrow<T>(x[h].re.v.to_array()[q])
+        }
+        for j in 0..h / 4 {
+            let i = j * 4
+            let (u, v, w, z) = (x[i], x[i + 1], x[i + 2], x[i + 3])
+            put_square(mut out.re.data, start + i, h + 1, [u.re.v, v.re.v, w.re.v, z.re.v])
+            put_square(mut out.im.data, start + i, h + 1, [u.im.v, v.im.v, w.im.v, z.im.v])
+        }
+        line += 4
+    }
+    line
+}
+
+@overflow(wrap)
+priv fn pack_rows<T: Element + Copy + std.Storable>(g: LineGroup<T>, h: u64, mut x: [Pair<Lane4>]) {
+    for j in 0..h / 2 {
+        let r = line_square(g, 4 * j)
+        x[2 * j] = Pair { re: Lane4 { v: r[0] }, im: Lane4 { v: r[1] } }
+        x[2 * j + 1] = Pair { re: Lane4 { v: r[2] }, im: Lane4 { v: r[3] } }
+    }
+}
+
+@overflow(wrap)
+priv fn pack_bins<T: Element + Copy + std.Storable>(a: LineGroup<T>, b: LineGroup<T>, h: u64, mut x: [Pair<Lane4>]) {
+    for j in 0..h / 4 {
+        let re = line_square(a, 4 * j)
+        let im = line_square(b, 4 * j)
+        for q in 0..4u64 { x[4 * j + q] = Pair { re: Lane4 { v: re[q] }, im: Lane4 { v: im[q] } } }
+    }
+    x[h] = Pair { re: Lane4 { v: line_row(a, h) }, im: Lane.all<Lane4>(0.0) }
+}
+
+@overflow(wrap)
+priv fn inverse_rows<T: Element + Copy + std.Storable>(p: Plan, a: Along<T>, b: Along<T>, lines: u64, mut out: Vec<T>) -> u64 {
+    let h = p.size
+    let zero = Pair { re: Lane.all<Lane4>(0.0), im: Lane.all<Lane4>(0.0) }
+    let x = Vec.filled(h + 1, zero)
+    let y = Vec.filled(h + 1, zero)
+    // Division by this power of two has the same rounding as multiplication.
+    let scale = std.simd.f64x4.splat(1.0 / (2 * h).to_f64())
+    let line: u64 = 0
+    while line + 4 <= lines {
+        pack_bins(line_group(a, line, 4), line_group(b, line, 4), h, mut x)
+        row_split(p, mut x, true)
+        row_passes(p, mut x, mut y)
+        for q in 0..4u64 {
+            if !(x[0].re.v.to_array()[q].is_finite() && x[0].im.v.to_array()[q].is_finite()) { return line }
+        }
+        for j in 0..h / 2 {
+            let (u, v) = (x[2 * j], x[2 * j + 1])
+            put_square(mut out, line * 2 * h + 4 * j, 2 * h, [u.im.v * scale, u.re.v * scale, v.im.v * scale, v.re.v * scale])
+        }
+        line += 4
+    }
+    line
 }
