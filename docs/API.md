@@ -201,8 +201,14 @@ an exponent of 0.5 maps negative infinity to positive infinity, while
 unit in the last place for finite results, also in graphs. The unit is the
 spacing at the rounded exact result in the output type. The same input has the
 same bits in a dense array, a strided view and a scalar tail. For f32,
-`exp`, `log`, `sin` and `cos` compute in f32. The other math functions compute in
-f64 and round once.
+`exp`, `log`, `sin`, `cos`, and `pow` with exponents `2.0`, `1.0` and `-1.0`
+compute in f32. The other math functions compute in f64 and round once.
+
+`pow(2.0)`, `pow(1.0)` and `pow(-1.0)` take direct paths in the element type:
+`x * x`, a copy of `x`, and `1 / x`. They match those operations bit for bit,
+including NaN, infinities, signed zeros, subnormals and overflow. For `f64`,
+`pow(2.0)` therefore gives the correctly rounded square, which can differ in
+the last bit from `exp(2 log(x))`. Other exponents keep the `pow` curve path.
 
 The SIMD kernels cover these inputs. Blood's scalar functions compute the
 rest in f64, including infinities and NaNs.
@@ -213,7 +219,7 @@ rest in f64, including infinities and NaNs.
 | `log` | positive normal values | positive normal values |
 | `sin`, `cos`, `tan` | [-8192, 8192] radians | [-8192, 8192] radians |
 | `log1p` | above -1 | above -1 |
-| `pow(y)` | normal x with abs(y log(abs(x))) up to 708 | the same, and subnormal x |
+| `pow(y)` | all inputs for `2`, `1`, `-1`; normal x with abs(y log(abs(x))) up to 708 otherwise | the same, and subnormal x |
 
 Overflow of `exp` gives positive infinity. Sine, tangent and `log1p` preserve the
 sign of zero. Cosine of either zero is one.
