@@ -399,3 +399,11 @@ test "NPZ refuses conflicting checksum flags" {
     raw[14] ^= 1
     assert (try from_npz<f64>(raw)) is .Err(.InvalidNpz)
 }
+
+test "NPZ refuses bytes before the first record" {
+    let empty = archive([], false)
+    let raw: Vec<u8> = [42]
+    raw.push_bytes(empty)
+    raw.put_u32_le(raw.len() - 6, 1)
+    assert (try npz_names(raw)) is .Err(.InvalidNpz)
+}

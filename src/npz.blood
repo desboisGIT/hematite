@@ -146,6 +146,7 @@ priv fn zip_entries(bytes: [u8]) -> Vec<ZipEntry> fails { Error } {
         at = next
     }
     if entries.len() != d.count { fail .InvalidNpz }
+    if entries.is_empty() && d.start != 0 { fail .InvalidNpz }
     check_zip_entries(entries)?
     entries
 }
@@ -160,6 +161,7 @@ priv fn check_zip_entries(entries: [ZipEntry]) fails { Error } {
     }
     if (try check_distinct(move names)) is .Err(_) { fail .InvalidNpz }
     order.sort_by(|a, b| entries[a].local.cmp(entries[b].local))
+    if !order.is_empty() && entries[order[0]].local != 0 { fail .InvalidNpz }
     let at: u64 = 0
     for i in order {
         if entries[i].local < at { fail .InvalidNpz }
