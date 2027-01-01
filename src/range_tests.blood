@@ -131,7 +131,7 @@ priv fn tilted(n: u64, h: f64, last: f64, moved_: bool) -> Tensor<f64> fails { E
 }
 
 // The places of `tilted` for a right side or an answer.
-priv fn placed(x: View<f64>, times: u64, plus: u64, moved_: bool) -> Tensor<f64> fails { Error } {
+priv fn placed(x: View<f64>, times: u64, plus: u64, moved_: bool) -> Tensor<f64> {
     let out = x.to_tensor()
     let n = x.shape()[0]
     let cols = x.len() / n
@@ -150,8 +150,8 @@ test "elimination that overflows beside very small values gives the right answer
                 let exact = Tensor.zeros<f64>([n, 4])?
                 for (i, c, side) in [(0i64, 0i64, h), (1, 0, h), (0, 1, h), (1, 1, -h), (1, 2, h), (-1, 1, last), (-1, 3, last * 3.0)] { b.set([i, c], side)? }
                 for (i, c, x) in [(1i64, 0i64, 1.0f64), (0, 1, 1.0), (0, 2, -0.5), (1, 2, 0.5), (-1, 1, 1.0), (-1, 3, 3.0)] { exact.set([i, c], x)? }
-                let side = placed(b.view(), 7, 2, turned)?
-                let want = placed(exact.view(), 11, 1, turned)?
+                let side = placed(b.view(), 7, 2, turned)
+                let want = placed(exact.view(), 11, 1, turned)
                 assert gap(a.view().solve(side.view())?.view(), want.view())? < 1.0e-15
                 assert gap(a.view().solve(side.view().select(1, 1)?)?.view(), want.view().select(1, 1)?)? < 1.0e-15
                 // Of the inverse, the values in the block are 1 / 2 h. They are subnormal.
