@@ -3079,6 +3079,6 @@ they are added one value at a time. The time for rows of three also changes by u
 ### Times
 
 On an Apple M4, no stack took more than 1.01 times the loop or 1.84 times NumPy, by the medians. That largest ratio is `qr` with 32 rows, whose code has not changed.
-Single calls took between 0.68 and 1.05 times the time of before, except `qr` of one 4 × 4 f64 matrix. It took 8% longer in one program and the same time in another, with the same code.
+Single calls took between 0.70 and 1.03 times the time of before, except `qr` of one 4 × 4 f64 matrix. It took 8% longer in one program and the same time in another, with the same code.
 
 Not checked: Linux, Intel and AMD processors, and the time of stacks with more than 32 rows or with strides.
