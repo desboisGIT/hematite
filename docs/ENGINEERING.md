@@ -3215,3 +3215,46 @@ Fastest of 20 to 25 samples on an Apple M4, one thread, in µs. Other programs w
   loops with `exp` and `log`.
 - **Sums of v0.5.2 take 1.7 times as long on 0.0.30.** Why was not studied. The lanes of `main` are not affected, so v0.6 solves it.
 - Rows, columns, reversed and copied arrays of `main` stay within 4%.
+
+## 2027-01-01 · Calling array methods on tensors (#185)
+
+I tried small owner and borrowed window types outside Hematite with Blood 0.0.30.
+
+- An explicit conversion works. Blood did not insert it for a missing method. It reported `dot_call`.
+  A method on a type parameter with a trait bound gave the same error at the concrete call.
+- A trait default worked. The ownership check still refused to return a window into a temporary.
+  But a generic method like `convert` gave `not_built_yet`. A default also needs a second body to
+  call the existing kernel. Moving the kernel into the trait would change existing qualified calls.
+  This compiler has no `blood doc`. Its `blood show --sig --docs` found the default on the trait only.
+- A plain `@derive` on the example trait lacked a deriver. Blood rejected a `macro` declaration as syntax.
+- A `Self` argument refused mixed inputs with `type_mismatch`. A separate type parameter bounded by
+  a reading trait accepted both. That changes explicit type arguments. Returning a new view from a
+  borrowed view would also need to duplicate its layout. To support both efficiently we would need
+  a way to lend an existing view to the kernel and preserve calls such as `View.add<f64>`.
+
+So we generate the Tensor methods from `blood map`. They borrow through `view()` once and pass all
+arguments to the same code. The compiler shows the signature and description under either type.
+Run `python3 validation/documented.py --write-tensor-calls` after adding a View method. The docs
+check compares the whole file and both method lists. It still checks descriptions and API names.
+
+Existing Tensor methods keep their meaning, including mutable reshape and the plain slice result.
+Only a view stores strides. Returning a slice of temporary strides would dangle, so a tensor returns
+an owned vector. A slice of the elements can still borrow the tensor. We test a temporary consumed
+in the same expression. A separate consumer must fail with `view_escapes` when it returns that slice.
+
+### Measurements on Apple M4
+
+Blood 0.0.30 and NumPy 2.6.0, under the shared timing lock. The base was `9139fbd`.
+
+- Six release builds of each small probe, alternating order, took a median 171 ms for the explicit
+  view and 170 ms each for the trait and the forward. The rejected designs did not compile.
+- Three fresh exports per version shared Blood's object cache. The median release build of
+  `examples.main` took 0.31 s both ways. Native test emission summed over cohorts
+  (`BLOOD_TEST_PROFILE=1`) took 341 ms before and 289 ms after. The first changed build took
+  936 ms with cache misses. Native tests including execution took 12.30 s and 11.86 s.
+  These are warm comparisons. They do not measure a clean compiler cache.
+- One pass of `benchmarks/survey.py` each way gave a median after/before ratio of 1.001 across
+  330 cases. Six were over 1.10 and 18 below 0.90. The survey binaries were byte for byte identical.
+- The survey uses views. I also timed the f64 cosine, scale and shift chain in a release consumer.
+  I alternated the order, discarded two warmup pairs and kept ten pairs. Median time ratios for
+  direct calls over explicit views were 1.004 at 8 × 8, 1.002 at 128 × 128 and 0.995 at 1024 × 1024.
