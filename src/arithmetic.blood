@@ -220,6 +220,21 @@ priv fn row_four<T: Element + Copy + std.Storable>(r: Row<T>, i: u64) -> simd<f6
 
 priv fn hypot_row<T: Element + Copy + std.Storable>(x: Row<T>, y: Row<T>, mut dst: [T]) {
     let i: u64 = 0
+    if x.step == 1 && y.step == 1 {
+        let a = x.data[x.base.to_u64()..x.base.to_u64() + dst.len()]
+        let b = y.data[y.base.to_u64()..y.base.to_u64() + dst.len()]
+        while dst.len() - i >= 8 {
+            let .Some(u) = hypot_four(Element.four<T>(a, i), Element.four<T>(b, i)) else { break }
+            let .Some(v) = hypot_four(Element.four<T>(a, i + 4), Element.four<T>(b, i + 4)) else { break }
+            let lo = std.simd.f64x4.to_array(u)
+            let hi = std.simd.f64x4.to_array(v)
+            for k in 0..4u64 {
+                dst[i + k] = Element.narrow<T>(lo[k])
+                dst[i + k + 4] = Element.narrow<T>(hi[k])
+            }
+            i += 8
+        }
+    }
     while i < dst.len() {
         if dst.len() - i >= 4 {
             if hypot_four(row_four(x, i), row_four(y, i)) is .Some(z) {

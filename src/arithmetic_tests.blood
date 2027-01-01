@@ -706,3 +706,32 @@ test "one number on the left of an array keeps shapes and empty arrays" {
     assert one.view().sub(Tensor.zeros<f64>([2, 0])?.view())?.shape() == [2, 0]
     assert Tensor.ones<f64>([1, 1])?.view().sub(x.view().select(0, 0)?)?.shape() == [1, 3]
 }
+
+priv fn check_hypot_groups<T: Element + Copy + std.Storable>(n: u64, mut t: std.Tape) fails { Error } {
+    let rng = std.rand.seeded(t.pick(1 << 32))
+    let a = Tensor.normal<T>([n + 1], mut rng)?
+    let b = Tensor.normal<T>([n + 2], mut rng)?
+    if n >= 16 {
+        a.data[9 + t.pick(8)] = Element.narrow<T>(std.f64.NAN)
+        b.data[10 + t.pick(8)] = Element.narrow<T>(std.f64.INFINITY)
+    }
+    let x = a.slice(0, Slice { start: .Some(1) })?
+    let y = b.slice(0, Slice { start: .Some(2) })?
+    let reversed = y.slice(0, Slice { step: -1 })?
+    let repeated = b.slice(0, Slice { stop: .Some(1) })?.broadcast_to([n])?
+    for other in [y, reversed, repeated] {
+        let got = x.hypot(other)?
+        let expected = Tensor.zeros<T>([n])?
+        for i in 0..n {
+            expected.data[i] = Element.narrow<T>(std.f64.hypot(Element.wide<T>(flat(x, i)), Element.wide<T>(flat(other, i))))
+        }
+        assert got.to_npy()? == expected.to_npy()?
+    }
+}
+
+test "hypot keeps the scalar bits across pairs of groups and tails" (seed: u64, mut t: std.Tape) {
+    for n in [0u64, 8 + t.pick(8), 16 + t.pick(48)] {
+        check_hypot_groups<f32>(n, mut t)?
+        check_hypot_groups<f64>(n, mut t)?
+    }
+}
