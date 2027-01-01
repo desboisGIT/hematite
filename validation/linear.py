@@ -2,6 +2,7 @@
 
 import io
 import subprocess
+from fractions import Fraction
 
 import numpy as np
 
@@ -137,6 +138,151 @@ def check_scales(rng, record):
     return cases
 
 
+def exact_inverse(a):
+    """The determinant and the inverse in fractions. The inverse is None for a singular matrix."""
+    n = len(a)
+    rows = [[Fraction(float(v)) for v in row] + [Fraction(int(i == j)) for j in range(n)] for i, row in enumerate(a)]
+    det = Fraction(1)
+    for j in range(n):
+        best = max(range(j, n), key=lambda i: abs(rows[i][j]))
+        if rows[best][j] == 0:
+            return Fraction(0), None
+        if best != j:
+            rows[j], rows[best] = rows[best], rows[j]
+            det = -det
+        pivot = rows[j][j]
+        det *= pivot
+        rows[j] = [v / pivot for v in rows[j]]
+        for i in range(n):
+            by = rows[i][j]
+            if i != j and by:
+                rows[i] = [v - by * w for v, w in zip(rows[i], rows[j])]
+    return det, [row[n:] for row in rows]
+
+
+def nearly_singular(rows):
+    """Whether f64 cannot tell the matrix from a singular one, also after its rows and columns get equal sizes."""
+    for _ in range(12):
+        rows = [[v / max(map(abs, row)) for v in row] for row in rows]
+        rows = [list(row) for row in zip(*rows)]
+    return np.linalg.cond(np.array([[float(v) for v in row] for row in rows])) > 1e15
+
+
+TOP = Fraction(2) ** 1024
+LOW = Fraction(2) ** -1074
+
+
+def mixed_matrix(rng, n):
+    """Values near the largest f64 beside values of any other size."""
+    a = rng.uniform(0.5, 1, (n, n)) * rng.choice([-1, 1], (n, n))
+    way = rng.integers(6)
+    if way == 0:
+        # A power for each row and column.
+        power = rng.integers(-1000, 1001, n)[:, None] // 2 + rng.integers(-1000, 1001, n) // 2
+    elif way == 1:
+        power = np.where(rng.random((n, n)) < 0.7, 1024, rng.integers(-1060, 1025, (n, n)))
+    elif way == 2:
+        power = np.where(rng.random((n, n)) < 0.3, 1024, rng.integers(-300, 300, (n, n)))
+    elif way == 5:
+        # A large block beside a diagonal of small values, and a few more values of any of these sizes.
+        sizes = rng.choice([1023, 1000, 965, 955, 0, -465, -930], 2)
+        edge = np.arange(n) < rng.integers(1, n + 1)
+        power = np.where(edge[:, None] & edge, sizes[0], np.where(np.eye(n) + (rng.random((n, n)) < 0.2) > 0, rng.choice([*sizes, 0], (n, n)), -3000))
+    else:
+        # Blocks on the diagonal, each of its own size.
+        block = np.arange(n) // 2
+        power = np.where(block[:, None] == block, rng.choice([1024, 1023, 0, -600, -1000], n)[block], -3000)
+    a = np.ldexp(a, np.minimum(power, 1024))
+    if way == 4:
+        a[rng.random((n, n)) < 0.3] = 0
+    return np.ascontiguousarray(a[rng.permutation(n)][:, rng.permutation(n)])
+
+
+def check_mixed(rng, record):
+    """No answer may be wrong because elimination overflowed. A finite answer must solve a system close to the given one, in exact
+    arithmetic. An infinity or NaN needs an exact answer out of range, and a refusal a matrix that is singular in f64. Counts the
+    refusals and wrong answers of such matrices."""
+    systems, refused, wrong, cases = [], 0, 0, 0
+    for _ in range(1500):
+        n = int(rng.integers(1, 7))
+        # Sides up to 2^1024, and some with very small values beside large ones.
+        power = rng.choice([1024, 0, -900]) if rng.random() < 0.7 else rng.integers(-1060, 1025, (n, 2))
+        systems.append((mixed_matrix(rng, n), np.ldexp(rng.uniform(0.5, 1, (n, 2)) * rng.choice([-1, 1], (n, 2)), power)))
+    files = [npy(x) for pair in systems for x in pair]
+    raw = subprocess.run(["build/linear"], check=True, capture_output=True,
+                         input=bytes(8) + b"".join(len(x).to_bytes(8, "little") + x for x in files)).stdout
+    out, at = [], 0
+    while at < len(raw):
+        size = int.from_bytes(raw[at:at + 8], "little")
+        out.append(np.load(io.BytesIO(raw[at + 8:at + 8 + size])))
+        at += 8 + size
+    assert len(out) == 4 * len(systems)
+    near = Fraction(EPS)
+    for (a, b), solved, inverse, least, det in zip(systems, out[::4], out[1::4], out[2::4], out[3::4]):
+        n = len(a)
+        size, exact = exact_inverse(a)
+        rows = [[Fraction(float(v)) for v in row] for row in a]
+        largest = max(abs(v) for row in rows for v in row)
+
+        def column(name, x, side):
+            """One column of an answer."""
+            nonlocal cases, wrong
+            cases += 1
+            side = [Fraction(float(v)) for v in side]
+            if not np.isfinite(x).all():
+                if name == "least squares" and (not exact or largest * max(sum(map(abs, row)) for row in exact) * near > Fraction(1, 10 ** 6)):
+                    # It may count small singular values as zero, so the exact answer of the system says nothing.
+                    return
+                assert exact, (name, a, x)
+                if nearly_singular(rows):
+                    return
+                true = [sum(v * w for v, w in zip(row, side)) for row in exact]
+                # Rounding may decide close to the end, or when the matrix is nearly singular also after its rows and columns get equal sizes.
+                tall = [max(map(abs, row)) for row in rows]
+                wide = [max(abs(row[j]) / t for row, t in zip(rows, tall)) for j in range(n)]
+                unit = max(w * abs(v) for w, v in zip(wide, true)) + max(abs(v) / t for v, t in zip(side, tall))
+                assert max(abs(v) + 100 * n * near * unit * sum(abs(w) * t for w, t in zip(row, tall))
+                           for v, row in zip(true, exact)) >= TOP, (name, a, side, x)
+                return
+            x = [Fraction(float(v)) for v in x]
+            left = [sum(v * w for v, w in zip(row, x)) - s for row, s in zip(rows, side)]
+            # Subnormal answers are rounded by more.
+            unit = largest * (sum(map(abs, x)) + n * LOW / near) + max(map(abs, side))
+            if name == "least squares":
+                left = [sum(rows[i][j] * left[i] for i in range(n)) for j in range(n)]
+                unit *= largest
+            error = float(max(map(abs, left)) / unit) if unit else 0.0
+            if name != "least squares" and error > 10 * EPS * n and nearly_singular(rows):
+                wrong += 1
+                return
+            record(f"mixed sizes: {name}", np.array([error]), n)
+
+        for name, x, sides in (("solve", solved, b), ("inverse", inverse, np.eye(n)), ("least squares", least, b)):
+            if x.size == 0:
+                refused += exact is not None
+                assert exact is None or nearly_singular(rows), (name, a)
+                continue
+            for c in range(x.shape[1]):
+                column(name, x[:, c], sides[:, c])
+        cases += 1
+        if det.size == 0:
+            raise AssertionError(a)
+        elif exact is None:
+            # Rounding can leave a small pivot where the exact one is zero.
+            assert np.isfinite(det)
+        else:
+            # Only where rounding of the matrix itself does not decide the result.
+            bound = largest * max(sum(abs(v) for v in row) for row in exact)
+            if bound * near < Fraction(1, 10 ** 6):
+                if np.isfinite(det):
+                    error = abs(Fraction(float(det)) - size) / max(abs(size), LOW / near)
+                    record("mixed sizes: determinant", np.array([float(error / bound)]), n)
+                else:
+                    assert abs(size) * (1 + near * 100 * bound) >= TOP, (a, det)
+    print(f"  mixed sizes: {cases} answers, nearly singular ones: {refused} refused and {wrong} wrong")
+    return cases
+
+
 def check_factors(a, q, r, u, s, vt, record, scale):
     eye = np.eye(min(a.shape[-2:]))
     assert (q.shape, r.shape) == tuple(x.shape for x in np.linalg.qr(a))
@@ -190,9 +336,10 @@ def main():
             cases += 1
     stacks = check_stacks(rng, record)
     scales = check_scales(rng, record)
+    mixed = check_mixed(rng, record)
     for name, value in worst.items():
         print(f"  {name}: {value:.2g}")
-    print(f"linear algebra: {cases} matrices, {stacks} stacks and {scales} answers at other scales, worst error {max(worst.values()):.2g} units, limit 10")
+    print(f"linear algebra: {cases} matrices, {stacks} stacks, {scales} answers at other scales and {mixed} of mixed sizes, worst error {max(worst.values()):.2g} units, limit 10")
     assert max(worst.values()) <= 10
 
 

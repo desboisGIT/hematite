@@ -1167,8 +1167,12 @@ Signs of vectors are not normalized and can differ from NumPy. Work happens in f
 and f32 results are rounded once. Input with NaN or infinity is refused.
 `cholesky` and `eigen_symmetric` read the lower triangle only, so nothing above the diagonal, NaN and
 infinity included, affects them.
-`Singular` means an exact zero pivot. Very large and very small matrices are scaled inside where that helps, and this never makes a pivot zero. A nearly singular matrix returns a result with a
+`Singular` means an exact zero pivot. Very small matrices are scaled inside, and this never makes a pivot zero. A nearly singular matrix returns a result with a
 large error, so look at the singular values when that matters.
+When elimination overflows in `solve`, `inverse` or `determinant`, the call runs it again with numbers that cannot overflow. So an overflow never gives an ordinary but wrong number.
+`solve` and `inverse` also do this for values above 1e289 beside much smaller ones, and when rounding left a zero pivot in a matrix whose sizes differ by more than a factor of 1e100.
+This takes from 3 to more than 100 times as long. Rounding can still make the answer of a nearly singular matrix wrong.
+Values below about 1e-292 are stored with fewer digits once they become smaller than 2.2e-308 on the way. Results that depend on them have a larger error.
 Empty matrices are valid.
 
 ### Stacks of matrices
