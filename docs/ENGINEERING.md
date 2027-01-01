@@ -3644,3 +3644,35 @@ For alpha below 1 a draw includes a factor u^(1/alpha). With seed 7, alpha 0.001
 scaling, giving zero instead of about 1.02525e-80. When the exponent is below -708 and the scale exceeds one, multiply each of the
 draw and scale by the square root of the factor before multiplying them together. Other lanes keep the original order and the random
 stream is unchanged.
+
+## 2027-01-01 · Taking columns on a Ryzen 7 7700X
+
+For a unit stride with one element per position, take one slice of the row and
+gather 16 values at a time. This removes a slice and a push per element. A
+first trial inside the outer loop took 480 and 592 µs at 1024². Moving the
+decision outside keeps the original loop for larger items.
+
+Blood 0.0.30 release, Linux x86-64-v3, cores 0–7, nice 19. We restricted the
+survey to row argmax, both takes and copying alternate columns. We measured
+both changes together against fed7cf5, alternating the order over three pairs
+of runs. Median of 21 samples in µs, before and after, f32 then f64.
+
+| Size | f32 before | f32 after | f64 before | f64 after |
+|---|---:|---:|---:|---:|
+| 128² | 15.43 | 6.26 | 15.62 | 6.42 |
+| 1024² | 995.71 | 395.13 | 1068.13 | 455.17 |
+
+## 2027-01-01 · Finding the first extreme on the same Ryzen
+
+After the first pass, the winning block of up to 512 values was searched
+one element at a time. Skip whole vectors with no match, then find the first
+equal element in order. Opposite signed zeros still tie and NaNs still
+return during the first pass. Row argmax in the same runs, in µs.
+
+| Size | f32 before | f32 after | f64 before | f64 after |
+|---|---:|---:|---:|---:|
+| 128² | 3.10 | 1.70 | 4.20 | 2.49 |
+| 1024² | 140.57 | 53.75 | 217.67 | 98.32 |
+
+On an Apple M4 both changes help too. Two runs of the survey for each version, by turns, in µs for f64 at 1024²: taking columns went from 1053 to 275
+and row argmax from 226 to 185. Against NumPy that is 0.15 and 0.33 of its time there.
