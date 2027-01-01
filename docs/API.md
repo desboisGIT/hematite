@@ -666,7 +666,7 @@ An `.npz` file holds several arrays, each with a name. `np.savez` and `np.savez_
   character, and a last name that looks like a zip record give `.InvalidNpz`. A file of 4 GiB or more, or with 65,535 arrays or more, gives `.UnsupportedNpz`.
 - **Reading.** Stored and deflate-compressed files, also with zip64 records. Encryption, other kinds of compression, and names in an old character set
   give `.UnsupportedNpz`. Files in the archive whose names do not end in `.npy` are left out.
-- **Damaged files.** Every offset, size, name and checksum is checked, and no two arrays may share bytes. Otherwise you get `.InvalidNpz`.
+- **Damaged files.** The list of arrays at the end of the file, every name and the checksum of every array are checked, and no two arrays may share bytes. Like NumPy, Hematite does not read the second copy of the sizes beside each array. Otherwise you get `.InvalidNpz`.
 - **Memory.** Compressed data can be about a thousand times smaller than its array, also in an honest file of zeros. A large array is unpacked only if
   its header fits the size in the archive. If strangers send you files, limit the size of the file.
 

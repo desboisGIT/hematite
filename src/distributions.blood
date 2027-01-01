@@ -108,12 +108,21 @@ pub fn Tensor.gamma<T: Element + Copy + std.Storable>(shape: [u64], alpha: f64, 
         if small {
             i = 0
             while i < kept {
-                let power = exp_four(log_core(std.simd.f64x4.load_slice(bs, i), wide_constant(-0.0)) / wide_constant(alpha))
-                std.simd.f64x4.store_slice(std.simd.f64x4.load_slice(ys, i) * power, mut ys, i)
+                let exponent = log_core(std.simd.f64x4.load_slice(bs, i), wide_constant(-0.0)) / wide_constant(alpha)
+                let draw = std.simd.f64x4.load_slice(ys, i)
+                let scaled = draw * exp_four(exponent) * wide_constant(scale.abs())
+                // A large scale can bring a factor below the f64 range back into it.
+                if scale > 1.0 && !std.simd.boolx4.all(exponent >= wide_constant(-708.0)) {
+                    let half = exp_four(exponent * wide_constant(0.5))
+                    let split = (draw * half) * (wide_constant(scale) * half)
+                    scaled = std.simd.f64x4.select(exponent < wide_constant(-708.0), split, scaled)
+                }
+                std.simd.f64x4.store_slice(scaled, mut ys, i)
                 i += 4
             }
+        } else {
+            for j in 0..64u64 { ys[j] *= scale.abs() }
         }
-        for j in 0..64u64 { ys[j] *= scale.abs() }
         push_block(mut out, ys, kept)
     }
     Tensor { dims: shape.to_vec(), data: out }
