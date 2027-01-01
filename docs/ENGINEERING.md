@@ -3638,7 +3638,7 @@ So it is 3, 12 and 100 times slower.
 - An exactly singular matrix with sizes that differ by more than a factor of 1e100 can now give large numbers and not `Singular`, when rounding leaves a small pivot in the second try.
 - Very small values can lose digits in elimination. With u = 5e-324, a block [3u, u; u, 3u] beside two values of 1e300 gives a determinant that is 12% too large. NumPy gives the same.
 
-## 2027-01-01. Taking columns on a Ryzen 7 7700X
+## 2027-01-01 · Taking columns on a Ryzen 7 7700X
 
 For a unit stride with one element per position, take one slice of the row and
 gather 16 values at a time. This removes a slice and a push per element. A
@@ -3655,7 +3655,7 @@ of runs. Median of 21 samples in µs, before and after, f32 then f64.
 | 128² | 15.43 | 6.26 | 15.62 | 6.42 |
 | 1024² | 995.71 | 395.13 | 1068.13 | 455.17 |
 
-## 2027-01-01. Finding the first extreme on the same Ryzen
+## 2027-01-01 · Finding the first extreme on the same Ryzen
 
 After the first pass, the winning block of up to 512 values was searched
 one element at a time. Skip whole vectors with no match, then find the first
@@ -3666,3 +3666,6 @@ return during the first pass. Row argmax in the same runs, in µs.
 |---|---:|---:|---:|---:|
 | 128² | 3.10 | 1.70 | 4.20 | 2.49 |
 | 1024² | 140.57 | 53.75 | 217.67 | 98.32 |
+
+On an Apple M4 both changes help too. Two runs of the survey for each version, by turns, in µs for f64 at 1024²: taking columns went from 1053 to 275
+and row argmax from 226 to 185. Against NumPy that is 0.15 and 0.33 of its time there.
