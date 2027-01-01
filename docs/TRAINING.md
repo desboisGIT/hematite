@@ -1,10 +1,10 @@
 # Train a network
 
-This guide needs Hematite v0.5.0 or newer and Blood 0.0.28. In a new project:
+This guide needs Hematite v0.5.2 or newer and Blood 0.0.28 or newer. In a new project:
 
 ```sh
 blood new demo && cd demo
-blood pkg add github:desboisGIT/hematite@v0.5.1
+blood pkg add github:desboisGIT/hematite@v0.5.2
 blood pkg add blas
 ```
 
@@ -109,7 +109,7 @@ g.value(scores)?.to_tensor()
 
 ## Use batch normalization
 
-Not in v0.5.1: it needs [a commit from `main`](#try-a-change-that-is-not-released-yet).
+Not in v0.5.2: it needs [a commit from `main`](#try-a-change-that-is-not-released-yet).
 
 Batch normalization gives each column of a batch mean 0 and variance 1. When you predict, there may be no batch, so the program keeps a running mean
 and variance. They are tensors of your own, beside the weights. For a layer of 24 values:
@@ -151,7 +151,7 @@ let level = g.batch_norm_saved(g.matmul(g.input(x.view()), w[0])?, mean.view(), 
 
 ## Use attention
 
-Not in v0.5.1: it needs [a commit from `main`](#try-a-change-that-is-not-released-yet).
+Not in v0.5.2: it needs [a commit from `main`](#try-a-change-that-is-not-released-yet).
 
 With attention, a model chooses what to read. Each query is compared with all keys, and gets a mean of the values in which the best keys count most.
 [The recall example](../examples/recall.blood) reads a list such as `K3 B7 X1` and answers a question such as `B`. `question` has shape

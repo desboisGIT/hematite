@@ -1,6 +1,6 @@
 # Working with Hematite
 
-> This page describes `main`, which becomes v0.6. `blood pkg add` gives you v0.5.1, so read [the page for v0.5.1](https://github.com/desboisGIT/hematite/blob/v0.5.1/docs/API.md).
+> This page describes `main`, which becomes v0.6. `blood pkg add` gives you v0.5.2, so read [the page for v0.5.2](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/API.md).
 
 The package exports two kinds of array. `hematite.Tensor` owns dense
 row-major values. `hematite.View` borrows values and owns the metadata

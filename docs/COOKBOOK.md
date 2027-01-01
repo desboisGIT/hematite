@@ -1,6 +1,6 @@
 # From loops to Hematite
 
-> This page describes `main`, which becomes v0.6. `blood pkg add` gives you v0.5.1, so read [the page for v0.5.1](https://github.com/desboisGIT/hematite/blob/v0.5.1/docs/COOKBOOK.md).
+> This page describes `main`, which becomes v0.6. `blood pkg add` gives you v0.5.2, so read [the page for v0.5.2](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/COOKBOOK.md).
 
 Common f64 loops and the call that replaces each one. Every row has a
 passing test with the same name in
@@ -89,4 +89,4 @@ For distances between two sets of points, see the complete
   large inputs, process the points in batches.
 - **Only f32 and f64 are supported.** Look at another library for integers or
   quantized model weights.
-- **Check the compiler.** CI covers Blood 0.0.28.
+- **Check the compiler.** CI covers Blood 0.0.30.

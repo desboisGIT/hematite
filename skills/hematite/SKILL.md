@@ -5,16 +5,16 @@ description: "NumPy-style arrays for Blood (.blood) code, with automatic differe
 
 # Hematite
 
-CPU arrays of f32 or f64 for Blood, with gradients and neural network training. Tested on Blood 0.0.28. Keep the project's `toolchain` pin.
+CPU arrays of f32 or f64 for Blood, with gradients and neural network training. Tested on Blood 0.0.28 and 0.0.30. Keep the project's `toolchain` pin.
 
 **Not in v0.5:** no GPU, f32 and f64 only. One thread, except for large matrix products if you copy
-[threads.blood](https://github.com/desboisGIT/hematite/blob/v0.5.1/examples/threads.blood) into your program. No batch normalization, recurrent or attention layers yet. No integer arrays, sort or
+[threads.blood](https://github.com/desboisGIT/hematite/blob/v0.5.2/examples/threads.blood) into your program. No batch normalization, recurrent or attention layers yet. No integer arrays, sort or
 matrix printing.
 
 ## Add it to a project
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.5.1
+blood pkg add github:desboisGIT/hematite@v0.5.2
 blood pkg add blas   # for matrix products, conv2d and gradients
 ```
 
@@ -114,8 +114,8 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
 - Views have `conv2d`, `max_pool2d`, `mean_pool2d`, `log_softmax` and `cross_entropy` too. There is no `softmax`: use `x.log_softmax()?.view().exp()`.
 - Test your own loss in f64 with `hematite.check_gradient(start.view(), |mut g, x| ...)?`. `error` should be below 1e-4.
 
-[Train a network](https://github.com/desboisGIT/hematite/blob/v0.5.1/docs/TRAINING.md) covers embeddings, random batches, saving and loading. The
-[convolutional digit reader](https://github.com/desboisGIT/hematite/tree/v0.5.1/examples/images) is a complete image model.
+[Train a network](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/TRAINING.md) covers embeddings, random batches, saving and loading. The
+[convolutional digit reader](https://github.com/desboisGIT/hematite/tree/v0.5.2/examples/images) is a complete image model.
 
 ## When the compiler refuses
 
@@ -180,12 +180,12 @@ Math methods return a `Tensor`, so chain through `.view()`:
 - A view owns metadata only. For independent values use `to_tensor()`.
   For reuse, prepare views outside the loop and pass a separate owner to
   `apply_into` or `matmul_into`. The output shape must match exactly.
-- Look up a NumPy function in [the table of 100 common calls](https://github.com/desboisGIT/hematite/blob/v0.5.1/docs/NUMPY.md). It also says what is missing.
-- Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.5.1/docs/API.md) for negative slices, empty groups,
+- Look up a NumPy function in [the table of 100 common calls](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/NUMPY.md). It also says what is missing.
+- Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/API.md) for negative slices, empty groups,
   reshape failures, signed zero and nonfinite inputs. Propagate typed errors.
 - When replacing hand-written loops, use the tested translations in
-  [the cookbook](https://github.com/desboisGIT/hematite/blob/v0.5.1/docs/COOKBOOK.md) and check its list of cases to leave alone.
+  [the cookbook](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/COOKBOOK.md) and check its list of cases to leave alone.
 - `covariance()` is accurate but slow for many columns. Use `covariance_blas()` with a native provider when that matters.
-- For large products without FFI, `provide { hematite.Portable }`. For small ones start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/v0.5.1/examples/main.blood). Accelerate and OpenBLAS use
-  [a trusted application root](https://github.com/desboisGIT/hematite/blob/v0.5.1/examples/native/main.blood). Preserve the
+- For large products without FFI, `provide { hematite.Portable }`. For small ones start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/v0.5.2/examples/main.blood). Accelerate and OpenBLAS use
+  [a trusted application root](https://github.com/desboisGIT/hematite/blob/v0.5.2/examples/native/main.blood). Preserve the
   consumer's FFI policy. Keep the library itself free of FFI.

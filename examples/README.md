@@ -1,6 +1,6 @@
 # Scientific applications
 
-Use Blood 0.0.28. Run these commands from the repository root.
+Use Blood 0.0.30. Run these commands from the repository root.
 Each program prints one JSON document. The numerical work is in Blood.
 No native BLAS, external data service or Python runtime is required.
 

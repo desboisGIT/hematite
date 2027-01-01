@@ -3055,3 +3055,12 @@ they are added one value at a time. The time for rows of three also changes by u
 - Added finite difference checks for first and second derivatives, and
   independent NumPy gradient comparisons in both element types. The checks use
   moderate inputs inside the inverse trigonometric domain.
+
+## 2027-01-01 · Blood 0.0.30
+
+Blood 0.0.29 rejects `pub impl`, so v0.5.1 and older do not compile on it or on 0.0.30. v0.5.2 is v0.5.1 with the word `pub` removed
+in two places. Its 405 tests and the consumer check pass on 0.0.28 and 0.0.30 on an Apple M4.
+
+`main` now pins 0.0.30. One example had to change: 0.0.30 refuses `for t in done { views.push(t.view()) }`, because the view would outlive
+the borrowed loop element. Indexing the list, `done[i].view()`, is accepted. All other code stays as it was.
+On ARM, Blood now needs Clang 18 or newer, or Apple Clang 17 or newer. CI already used Clang 18 on Linux.

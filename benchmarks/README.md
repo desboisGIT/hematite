@@ -424,7 +424,7 @@ substantially change these measurements.
 
 ### Reproduce
 
-Install Blood 0.0.28 with its matching std-store and Clang 16+. Native
+Install Blood 0.0.30 with its matching std-store and Clang 16+ (on ARM, Clang 18+ or Apple Clang 17+). Native
 runs require Apple's Accelerate or LP64 OpenBLAS. From the repository root,
 use a Python environment with NumPy 2.6.0 and run the following.
 
