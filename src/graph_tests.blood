@@ -1,5 +1,80 @@
 namespace hematite
 
+priv fn smooth_math(mut g: Graph<f64>, x: Node, way: u64) -> Node fails { Error } {
+    match way {
+        0 => g.tanh(x)?,
+        1 => g.sinh(x)?,
+        2 => g.cosh(x)?,
+        3 => g.asin(x)?,
+        4 => g.acos(x)?,
+        _ => g.atan(x)?,
+    }
+}
+
+test "hyperbolic and inverse trigonometric graph gradients pass finite differences" {
+    provide { Portable } {
+        let x = Tensor.from_vec<f64>([4], [-0.7, -0.3, 0.2, 0.65])?
+        for way in 0..6 {
+            let first = check_gradient(x.view(), |mut g, n| g.sum(smooth_math(mut g, n, way)?)?)?
+            assert first.error < 1.0e-4
+
+            let second = check_gradient(x.view(), |mut g, n| {
+                let y = smooth_math(mut g, n, way)?
+                let dy = g.gradient(g.sum(y)?, [n])?[0]
+                g.sum(dy)?
+            })?
+            assert second.error < 1.0e-4
+        }
+
+        let single = Tensor.from_vec<f32>([4], [-0.7, -0.3, 0.2, 0.65])?
+        for way in 0..6 {
+            let report = check_gradient(single.view(), |mut g, n| g.sum(smooth_math_f32(mut g, n, way)?)?)?
+            assert report.error < 5.0e-2
+        }
+    }
+}
+
+test "inverse trigonometric graph gradients follow their domains" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        let x = g.input(Tensor.from_vec<f64>([4], [-1.0, 1.0, -1.5, 1.5])?.view())
+        let asin = g.gradient(g.sum(g.asin(x)?)?, [x])?[0]
+        let acos = g.gradient(g.sum(g.acos(x)?)?, [x])?[0]
+        for at in [0i64, 1] {
+            assert g.value(asin)?.get([at])?.is_infinite()
+            assert g.value(acos)?.get([at])?.is_infinite()
+        }
+        for at in [2i64, 3] {
+            assert g.value(asin)?.get([at])?.is_nan()
+            assert g.value(acos)?.get([at])?.is_nan()
+        }
+    }
+}
+
+test "slopes of asin and acos keep their digits close to an endpoint" {
+    provide { Portable } {
+        let g = Graph.new<f64>()
+        // 1 - 2^-40. The exact slope is 1 / sqrt(2^-39 - 2^-80).
+        let x = g.input(Tensor.scalar<f64>(1.0 - 9.094947017729282e-13).view())
+        let exact = 741455.2001896339
+        let asin = g.value(g.gradient(g.asin(x)?, [x])?[0])?.get([])?
+        let acos = g.value(g.gradient(g.acos(x)?, [x])?[0])?.get([])?
+        assert (asin - exact).abs() <= 4.0e-16 * exact
+        assert (acos + exact).abs() <= 4.0e-16 * exact
+    }
+}
+
+priv fn smooth_math_f32(mut g: Graph<f32>, x: Node, way: u64) -> Node fails { Error } {
+    match way {
+        0 => g.tanh(x)?,
+        1 => g.sinh(x)?,
+        2 => g.cosh(x)?,
+        3 => g.asin(x)?,
+        4 => g.acos(x)?,
+        _ => g.atan(x)?,
+    }
+}
+
 // The sum of f's result times fixed weights, and its gradient for every input.
 priv fn first(xs: [Tensor<f64>], f: |mut Graph<f64>, [Node]| -> Node fails E) -> (f64, Vec<Tensor<f64>>) needs { blas.Blas } fails { Error, blas.Error, E } {
     let g = Graph.new<f64>()

@@ -127,6 +127,18 @@ pub fn Graph.sin<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> 
 pub fn Graph.cos<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Cos)? }
 /// Tangent in radians.
 pub fn Graph.tan<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Tan)? }
+/// Hyperbolic tangent.
+pub fn Graph.tanh<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Tanh)? }
+/// Hyperbolic sine.
+pub fn Graph.sinh<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Sinh)? }
+/// Hyperbolic cosine.
+pub fn Graph.cosh<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Cosh)? }
+/// Inverse sine in radians. Values outside [-1, 1] yield NaN.
+pub fn Graph.asin<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Asin)? }
+/// Inverse cosine in radians. Values outside [-1, 1] yield NaN.
+pub fn Graph.acos<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Acos)? }
+/// Inverse tangent in radians.
+pub fn Graph.atan<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Atan)? }
 /// Absolute value, with slope zero at zero.
 pub fn Graph.abs<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } { math_node(mut g, a, .Abs)? }
 
@@ -933,14 +945,21 @@ priv fn pull_math<T: Element + Copy + std.Storable>(mut g: Graph<T>, y: Node, s:
         .Sin => g.mul(s, g.cos(a)?)?,
         .Cos => g.neg(g.mul(s, g.sin(a)?)?)?,
         .Tan => g.mul(s, g.add(number(mut g, 1.0), g.mul(y, y)?)?)?,
-        // These operations are currently exposed on Views, not Graphs. Keep
-        // their enum cases out of graph backpropagation until graph APIs exist.
-        .Tanh => { return },
-        .Sinh => { return },
-        .Cosh => { return },
-        .Asin => { return },
-        .Acos => { return },
-        .Atan => { return },
+        .Tanh => g.mul(s, g.sub(number(mut g, 1.0), g.mul(y, y)?)?)?,
+        .Sinh => g.mul(s, g.cosh(a)?)?,
+        .Cosh => g.mul(s, g.sinh(a)?)?,
+        // The denominator is zero at either endpoint and NaN outside the domain,
+        // matching the scalar inverse-trigonometric functions.
+        // (1 - a) (1 + a) keeps the digits that 1 - a² loses close to an endpoint.
+        .Asin => {
+            let inside = g.mul(g.sub(number(mut g, 1.0), a)?, g.add(number(mut g, 1.0), a)?)?
+            g.div(s, g.sqrt(inside)?)?
+        },
+        .Acos => {
+            let inside = g.mul(g.sub(number(mut g, 1.0), a)?, g.add(number(mut g, 1.0), a)?)?
+            g.neg(g.div(s, g.sqrt(inside)?)?)?
+        },
+        .Atan => g.div(s, g.add(number(mut g, 1.0), g.mul(a, a)?)?)?,
         .Abs => {
             let zero = number(mut g, 0.0)
             let positive = g.value(a)?.compare(.Gt, g.value(zero)?)?
