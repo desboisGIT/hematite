@@ -1,0 +1,183 @@
+// Twelve short programs with Hematite. programs.py has the same ones for NumPy, in the same order.
+namespace benchmarks.programs
+
+/// Loudness of each frequency over time, in decibels, from half-overlapping windows.
+fn spectrogram(signal: hematite.View<f64>) -> hematite.Tensor<f64> fails { hematite.Error } {
+    let width: i64 = 256
+    let hop = width / 2
+    let count = (signal.len().to_i64() - width) / hop + 1
+    let frames = hematite.Tensor.zeros<f64>([count.to_u64(), width.to_u64()])?
+    for i in 0..count {
+        let frame = signal.slice(0, hematite.Slice { start: .Some(i * hop), stop: .Some(i * hop + width) })?
+        frames.assign([hematite.Slice { start: .Some(i), stop: .Some(i + 1) }], frame)?
+    }
+    let window = hematite.Tensor.linspace<f64>(0.0, 2.0 * std.f64.PI, width.to_u64())?.cos().scale(-0.5)?.shift(0.5)?
+    let z = frames.mul(window.view())?.rfft(1)?
+    let size = z.re.hypot(z.im.view())?
+    let energy = window.mul(window.view())?.sum()
+    let power = size.mul(size.view())?.scale(1.0 / energy)?
+    power.shift(1.0e-12)?.log().scale(10.0 / 10.0f64.ln())?
+}
+
+/// Smooth readings taken at irregular times and read them on a regular grid.
+fn resample(time: hematite.View<f64>, signal: hematite.View<f64>, grid: hematite.View<f64>) -> hematite.Tensor<f64> fails { hematite.Error } {
+    let weights = hematite.Tensor.full<f64>([21], 1.0 / 21.0)?
+    let smooth = signal.convolve(weights.view(), .Valid)?
+    grid.interp(time.slice(0, hematite.Slice { start: .Some(10), stop: .Some(-10) })?, smooth.view())?
+}
+
+/// Fill missing cells with the mean of their column and rebuild the table from three principal components.
+fn components(x: hematite.View<f64>) -> hematite.Tensor<f64> needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let mean = x.nan_reduce_axis(0, .Mean)?
+    let centered = x.is_nan().where(mean.view(), x)?.sub(mean.view())?
+    let c = centered.view()
+    let covariance = c.transpose()?.matmul(c)?.scale(1.0 / (x.shape()[0] - 1).to_f64())?
+    let hematite.Eigen { values: _, vectors } = covariance.eigen_symmetric()?
+    let basis = vectors.slice(1, hematite.Slice { start: .Some(-3) })?
+    c.matmul(basis)?.matmul(basis.transpose()?)?.add(mean.view())?
+}
+
+priv fn sigmoid(x: hematite.View<f64>) -> hematite.Tensor<f64> fails { hematite.Error } {
+    let one = hematite.Tensor.scalar<f64>(1.0)
+    one.div(x.scale(-1.0)?.exp().shift(1.0)?.view())?
+}
+
+/// Fit a logistic regression with gradient descent and return the probabilities.
+fn logistic(x: hematite.View<f64>, y: hematite.View<f64>) -> hematite.Tensor<f64> needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let w = hematite.Tensor.zeros<f64>([x.shape()[1]])?
+    let bias = 0.0f64
+    let turned = x.transpose()?
+    for _ in 0..60 {
+        let residual = sigmoid(x.matmul(w.view())?.shift(bias)?.view())?.sub(y)?
+        let slope = turned.matmul(residual.view())?.scale(1.0 / y.len().to_f64())?.add(w.scale(0.01)?.view())?
+        w.apply(.Sub, slope.scale(0.4)?.view())?
+        bias -= 0.4 * residual.reduce(.Mean)?
+    }
+    sigmoid(x.matmul(w.view())?.shift(bias)?.view())?
+}
+
+/// Solve linear equations by Gauss-Jordan elimination. The last column holds the right side.
+fn eliminate(system: hematite.View<f64>) -> hematite.Tensor<f64> fails { hematite.Error } {
+    let a = system.to_tensor()
+    for k in 0..system.shape()[0].to_i64() {
+        let column = a.select(1, k)?.slice(0, hematite.Slice { start: .Some(k) })?
+        let pivot = k + column.abs().argmax()?.to_i64()
+        let row = a.select(0, pivot)?.scale(1.0 / a.get([pivot, k])?)?
+        let old = a.select(0, k)?.to_tensor()
+        a.assign([hematite.Slice { start: .Some(pivot), stop: .Some(pivot + 1) }], old.view())?
+        a.assign([hematite.Slice { start: .Some(k), stop: .Some(k + 1) }], row.view())?
+        // NumPy skips rows with a zero here. Subtracting zero times the pivot row leaves them as they are.
+        let factors = a.select(1, k)?.to_tensor()
+        factors.set([k], 0.0)?
+        a.apply(.Sub, factors.expand_dims(1)?.mul(row.view())?.view())?
+    }
+    a.select(1, -1)?.to_tensor()
+}
+
+/// Describe users and items with a few numbers each, from the observed ratings, and predict all ratings.
+fn ratings(table: hematite.View<f64>, observed: hematite.View<f64>, users: hematite.View<f64>, items: hematite.View<f64>) -> hematite.Tensor<f64>
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let mean = table.mul(observed)?.sum() / observed.sum()
+    let u = users.to_tensor()
+    let v = items.to_tensor()
+    for _ in 0..35 {
+        let prediction = u.matmul(v.transpose()?)?.shift(mean)?
+        let residual = prediction.sub(table)?.mul(observed)?
+        let du = residual.matmul(v.view())?.add(u.scale(0.1)?.view())?
+        let dv = residual.transpose()?.matmul(u.view())?.add(v.scale(0.1)?.view())?
+        u.apply(.Sub, du.scale(0.01)?.view())?
+        v.apply(.Sub, dv.scale(0.01)?.view())?
+    }
+    u.matmul(v.transpose()?)?.shift(mean)?
+}
+
+/// Price call options with random final prices. The second row holds the standard errors.
+fn options(z: hematite.View<f64>, strikes: hematite.View<f64>) -> hematite.Tensor<f64> fails { hematite.Error } {
+    let rate = 0.04f64
+    let volatility = 0.2f64
+    let final = z.scale(volatility)?.shift(rate - volatility * volatility / 2.0)?.exp().scale(100.0)?
+    let zero = hematite.Tensor.scalar<f64>(0.0)
+    let gain = final.expand_dims(1)?.sub(strikes)?.maximum(zero.view())?.scale(std.f64.exp(-rate))?
+    let error = gain.stddev_axis(0, 1)?.scale(1.0 / z.len().to_f64().sqrt())?
+    hematite.stack([gain.reduce_axis(0, .Mean)?.view(), error.view()])?
+}
+
+/// Blur an image and measure how quickly it changes at each pixel.
+fn edges(x: hematite.View<f64>) -> hematite.Tensor<f64> fails { hematite.Error } {
+    let first = hematite.Slice { stop: .Some(-2) }
+    let middle = hematite.Slice { start: .Some(1), stop: .Some(-1) }
+    let last = hematite.Slice { start: .Some(2) }
+    let h = x.slice(1, first)?.add(x.slice(1, middle)?.scale(2.0)?.view())?.add(x.slice(1, last)?)?.scale(0.25)?
+    let v = h.view()
+    let blur = v.slice(0, first)?.add(v.slice(0, middle)?.scale(2.0)?.view())?.add(v.slice(0, last)?)?.scale(0.25)?
+    let rows = blur.slice(0, middle)?
+    let columns = blur.slice(1, middle)?
+    let dx = rows.slice(1, last)?.sub(rows.slice(1, first)?)?
+    let dy = columns.slice(0, last)?.sub(columns.slice(0, first)?)?
+    dx.hypot(dy.view())?.scale(0.5)?
+}
+
+/// The label of the nearest point to each query, and the distance to it.
+fn nearest(queries: hematite.View<f64>, points: hematite.View<f64>, labels: hematite.View<f64>) -> hematite.Tensor<f64>
+    needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let q2 = queries.mul(queries)?.reduce_axis(1, .Sum, .Keep)?
+    let p2 = points.mul(points)?.reduce_axis(1, .Sum)?
+    let cross = queries.matmul(points.transpose()?)?.scale(2.0)?
+    let distance = q2.add(p2.view())?.sub(cross.view())?
+    let found = distance.argmin_axis(1)?
+    let out = hematite.Tensor.zeros<f64>([queries.shape()[0], 2])?
+    for i in 0..queries.shape()[0].to_i64() {
+        let j = found.as_slice()[i.to_u64()].to_i64()
+        out.set([i, 0], labels.get([j])?)?
+        out.set([i, 1], std.num.max(distance.get([i, j])?, 0.0).sqrt())?
+    }
+    out
+}
+
+/// Twelve rounds of k-means. An empty cluster keeps its center.
+fn clusters(x: hematite.View<f64>, seeds: hematite.View<f64>) -> hematite.Tensor<f64> fails { hematite.Error } {
+    let centers = seeds.to_tensor()
+    for _ in 0..12 {
+        let delta = x.expand_dims(1)?.sub(centers.view())?
+        let labels = delta.mul(delta.view())?.reduce_axis(2, .Sum)?.argmin_axis(1)?
+        for j in 0..seeds.shape()[0] {
+            let chosen: Vec<bool> = []
+            for label in labels.as_slice() { chosen.push(label == j) }
+            let mask = hematite.Mask.from_vec([labels.len()], move chosen)?
+            if mask.any() {
+                let center = x.keep(0, mask)?.reduce_axis(0, .Mean)?
+                centers.assign([hematite.Slice { start: .Some(j.to_i64()), stop: .Some(j.to_i64() + 1) }], center.view())?
+            }
+        }
+    }
+    centers
+}
+
+/// The long-run shares of the states of a Markov chain, from counted transitions.
+fn chain(counts: hematite.View<f64>, start: hematite.View<f64>) -> hematite.Tensor<f64> needs { blas.Blas } fails { hematite.Error, blas.Error } {
+    let transition = counts.div(counts.reduce_axis(1, .Sum, .Keep)?.view())?
+    let p = start.scale(1.0 / start.sum())?
+    for _ in 0..200 {
+        let updated = p.matmul(transition.view())?
+        let change = updated.sub(p.view())?.abs().reduce(.Max)?
+        p = move updated
+        if change < 1.0e-13 { break }
+    }
+    p
+}
+
+/// Follow a random walk through noisy readings. Returns each estimate and its uncertainty.
+fn kalman(z: hematite.View<f64>) -> hematite.Tensor<f64> fails { hematite.Error } {
+    let estimate = 0.0f64
+    let variance = 1.0f64
+    let history: Vec<f64> = []
+    for i in 0..z.len().to_i64() {
+        variance += 0.01
+        let gain = variance / (variance + 0.25)
+        estimate += gain * (z.get([i])? - estimate)
+        variance *= 1.0 - gain
+        history.push(estimate)
+        history.push(variance.sqrt())
+    }
+    hematite.Tensor.from_vec<f64>([z.len(), 2], move history)?
+}

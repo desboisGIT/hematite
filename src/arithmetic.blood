@@ -19,14 +19,15 @@ priv fn binary<T: Element + Copy + std.Storable>(a: View<T>, op: Binary, b: View
     // Scalar outputs always took the contiguous path above.
     let last = out.rank() - 1
     let width = out.dims[last]
-    let outer = out.dims.view_of()[0..last]
-    for r in 0..out.len() / width {
-        let ax = offset_at(a.layout.base, outer, xs, r)
-        let by = offset_at(b.layout.base, outer, ys, r)
-        let x = Row { data: a.data, base: ax, step: xs[last] }
-        let y = Row { data: b.data, base: by, step: ys[last] }
-        let start = r * width
-        Element.row<T>(x, op, y, mut out.data.slice_mut(start, start + width))
+    let below: u64 = if last == 0 { 0 } else { last - 1 }
+    let lines: u64 = if last == 0 { 1 } else { out.dims[below] }
+    let (down, along) = (xs[below], ys[below])
+    let outer = out.dims.view_of()[0..below]
+    let size = lines * width
+    for r in 0..out.len() / size {
+        let x = Row { data: a.data, base: offset_at(a.layout.base, outer, xs, r), step: xs[last] }
+        let y = Row { data: b.data, base: offset_at(b.layout.base, outer, ys, r), step: ys[last] }
+        Element.rows<T>(x, down, op, y, along, width, mut out.data.slice_mut(r * size, r * size + size))
     }
 }
 
@@ -86,7 +87,7 @@ pub fn Tensor.apply<T: Element + Copy + std.Storable>(mut t: Tensor<T>, op: Bina
     }
 }
 
-// xs op ys in new storage. ys holds one number, or as many values as xs.
+// xs op ys in new storage. Either holds one number, or both hold as many values.
 priv fn written_once<T: Element + Copy + std.Storable>(xs: [T], op: Binary, ys: [T]) -> Vec<T> {
     match (Element.values<T>(xs), Element.values<T>(ys)) {
         (.Double(x), .Double(y)) => Element.release<T>(Element.hold<f64>(new_f64(x, op, y))),
@@ -97,6 +98,9 @@ priv fn written_once<T: Element + Copy + std.Storable>(xs: [T], op: Binary, ys: 
 
 priv fn combine<T: Element + Copy + std.Storable>(a: View<T>, op: Binary, b: View<T>) -> Tensor<T> fails { Error } {
     // One number, or values of the same shape. Other shapes fill the result first.
+    if a.len() == 1 && a.rank() <= b.rank() && b.as_slice() is .Some(ys) {
+        return Tensor { data: written_once(a.data[a.layout.base.to_u64()..][0..1], op, ys), dims: b.shape().to_vec() }
+    }
     if (if b.len() == 1 { b.rank() <= a.rank() } else { std.slice.eq(a.shape(), b.shape()) })
         && a.as_slice() is .Some(xs) && b.as_slice() is .Some(ys) {
         return Tensor { data: written_once(xs, op, ys), dims: a.shape().to_vec() }
@@ -170,11 +174,65 @@ priv fn extreme<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>, larges
     Tensor { dims, data }
 }
 
+// x with its low 27 bits cleared, so that the square is exact.
+@inline(always)
+priv fn upper_half(x: simd<f64, 4>) -> simd<f64, 4> {
+    std.simd.f64x4.from_bits(std.simd.f64x4.to_bits(x) & std.simd.u64x4.splat(0xffff_ffff_f800_0000))
+}
+
+// The square of x and what its rounding lost.
+@inline(always)
+priv fn square_parts(x: simd<f64, 4>) -> (simd<f64, 4>, simd<f64, 4>) {
+    let p = x * x
+    let high = upper_half(x)
+    let low = x - high
+    (p, (((high * high - p) + high * low) + low * high) + low * low)
+}
+
+// The steps of std.f64.hypot for four ordinary pairs, or None if one of them needs scaling. The bits are the same.
+@inline(always)
+priv fn hypot_four(x: simd<f64, 4>, y: simd<f64, 4>) -> Option<simd<f64, 4>> {
+    let (u, v) = (std.simd.f64x4.abs(x), std.simd.f64x4.abs(y))
+    let first = u >= v
+    let (a, b) = (std.simd.f64x4.select(first, u, v), std.simd.f64x4.select(first, v, u))
+    let zero = std.simd.f64x4.splat(0.0)
+    // 2^500 and 2^-485. False for NaN, which is never in a alone.
+    let small = std.simd.f64x4.splat(std.f64.from_bits(0x5f30_0000_0000_0000))
+    let ordinary = (a <= small) & ((b >= std.simd.f64x4.splat(std.f64.from_bits(0x21a0_0000_0000_0000))) | (b == zero))
+    if !std.simd.boolx4.all(ordinary) { return .None }
+    let (a2, a2low) = square_parts(a)
+    let (b2, b2low) = square_parts(b)
+    let sum = a2 + b2
+    let lost = b2 - (sum - a2)
+    let root = std.simd.f64x4.sqrt(sum + (lost + (a2low + b2low)))
+    let (r2, r2low) = square_parts(root)
+    let rest = ((sum - r2) + (a2low - r2low)) + (lost + b2low)
+    let exact = root + rest / (std.simd.f64x4.splat(2.0) * root)
+    // Far below a, b does not count.
+    let gap = std.simd.u64x4.wrapping_sub(std.simd.f64x4.to_bits(a), std.simd.f64x4.to_bits(b))
+    .Some(std.simd.f64x4.select((gap > std.simd.u64x4.splat(0x0350_0000_0000_0000)) | (b == zero), a, exact))
+}
+
+@inline(always)
+priv fn row_four<T: Element + Copy + std.Storable>(r: Row<T>, i: u64) -> simd<f64, 4> {
+    if r.step == 1 { Element.four<T>(r.data, r.base.to_u64() + i) } else { four_apart(r, i) }
+}
+
 priv fn hypot_row<T: Element + Copy + std.Storable>(x: Row<T>, y: Row<T>, mut dst: [T]) {
-    for i in 0..dst.len() {
-        let a = Element.wide<T>(scalar(x, i))
-        let b = Element.wide<T>(scalar(y, i))
-        dst[i] = Element.narrow<T>(std.f64.hypot(a, b))
+    let i: u64 = 0
+    while i < dst.len() {
+        if dst.len() - i >= 4 {
+            if hypot_four(row_four(x, i), row_four(y, i)) is .Some(z) {
+                let four = std.simd.f64x4.to_array(z)
+                for k in 0..4u64 { dst[i + k] = Element.narrow<T>(four[k]) }
+                i += 4
+                continue
+            }
+        }
+        for _ in 0..std.num.min(4, dst.len() - i) {
+            dst[i] = Element.narrow<T>(std.f64.hypot(Element.wide<T>(scalar(x, i)), Element.wide<T>(scalar(y, i))))
+            i += 1
+        }
     }
 }
 

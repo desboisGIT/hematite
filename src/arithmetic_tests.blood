@@ -592,3 +592,117 @@ test "hypot handles transposed and reversed views" {
         assert (result.as_slice()[i] - expected[i]).abs() < 1.0e-12
     }
 }
+priv fn wild_hypot<T: Element + Copy + std.Storable>(shape: [u64], mut t: std.Tape, often: u64) -> Tensor<T> fails { Error } {
+    let special = [
+        0.0f64, -0.0, std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY, 1e300, 1e-300, 5e-324, 1.7e308, 3e-39, 1e38
+        std.f64.from_bits(0x5f30_0000_0000_0000), std.f64.from_bits(0x5f30_0000_0000_0001), std.f64.from_bits(0x21a0_0000_0000_0000)
+        std.f64.from_bits(0x219f_ffff_ffff_ffff), 1e10, 1e-7
+    ]
+    let rng = std.rand.seeded(t.pick(1000000))
+    let out = Tensor.normal<T>(shape, mut rng)?
+    for i in 0..out.len() { if t.pick(often) == 0 { out.data[i] = Element.narrow<T>(special[t.pick(special.len())]) } }
+    out
+}
+
+priv fn check_hypot<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let shape = [2 + t.pick(4), 2 + t.pick(24)]
+    let often = [2u64, 8, 1000][t.pick(3)]
+    let layout = t.pick(5)
+    let (a, b) = (wild_hypot<T>(shape, mut t, often)?, wild_hypot<T>(shape, mut t, often)?)
+    let (x, other) = (arranged(a, layout)?, arranged(b, layout)?)
+    let (x, y) = if t.pick(4) == 0 { (x, other.slice(1, Slice { stop: .Some(1) })?) } else { (x, other) }
+    let got = x.hypot(y)?
+    let wide = y.broadcast_to(x.shape())?
+    for i in 0..x.len() {
+        let want = Element.wide<T>(Element.narrow<T>(std.f64.hypot(Element.wide<T>(flat(x, i)), Element.wide<T>(flat(wide, i)))))
+        let have = Element.wide<T>(got.as_slice()[i])
+        assert have.to_bits() == want.to_bits() || (have.is_nan() && want.is_nan())
+    }
+}
+
+test "hypot has the bits of Blood's own function in every layout" (seed: u64, mut t: std.Tape) {
+    for _ in 0..8 {
+        check_hypot<f64>(mut t)?
+        check_hypot<f32>(mut t)?
+    }
+}
+
+test "hypot has the bits of Blood's own function for every size of number" {
+    // Every power of two, each with a second number up to 63 powers smaller.
+    let r = std.rand.seeded(184)
+    for power in 0..2047u64 {
+        let (x, y): (Vec<f64>, Vec<f64>) = ([], [])
+        let gap = r.next() % 64
+        for _ in 0..4 {
+            x.push(std.f64.from_bits(power << 52 | r.next() >> 12))
+            y.push(std.f64.from_bits((power - std.num.min(power, gap)) << 52 | r.next() >> 12))
+        }
+        let got = View.from_slice([4], x)?.hypot(View.from_slice([4], y)?)?
+        for i in 0..4u64 { assert got.as_slice()[i].to_bits() == std.f64.hypot(x[i], y[i]).to_bits() }
+    }
+}
+
+// Two shapes of up to four axes that broadcast, with gaps, reversed axes and axes of length one and zero.
+priv fn loose<T: Element + Copy + std.Storable>(whole: Tensor<T>, shape: [u64], reversed: bool) -> View<T> from { whole } fails { Error } {
+    let v = whole.view()
+    for axis in 0..shape.len() {
+        let step: i64 = if reversed && axis % 2 == 1 { -2 } else if axis % 2 == 1 { 2 } else { 1 }
+        v = v.slice(axis.to_i64(), Slice { start: if step < 0 { .None } else { .Some(1) }, step })?
+        v = v.slice(axis.to_i64(), Slice { stop: .Some(shape[axis].to_i64()) })?
+    }
+    v
+}
+
+priv fn roomy(shape: [u64]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for d in shape { out.push(2 * d + 2) }
+    out
+}
+
+priv fn check_broadcast<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let rank = 1 + t.pick(4)
+    let target: Vec<u64> = []
+    for i in 0..rank { target.push(if t.pick(12) == 0 { 0 } else if i + 1 == rank { 1 + t.pick(19) } else { 1 + t.pick(4) }) }
+    let (left, right) = (target.clone(), target.clone())
+    for i in 0..rank {
+        let k = t.pick(6)
+        if k == 0 { left[i] = 1 } else if k == 1 { right[i] = 1 }
+    }
+    let skip = t.pick(rank)
+    let short = right[skip..].to_vec()
+    let rng = std.rand.seeded(t.pick(1000000))
+    let a = Tensor.normal<T>(roomy(left), mut rng)?
+    let b = Tensor.normal<T>(roomy(short), mut rng)?
+    let dense_a = loose(a, left, false)?.to_tensor()
+    let dense_b = loose(b, short, true)?.to_tensor()
+    for layout in 0..4u64 {
+        let x = if layout % 2 == 0 { loose(a, left, false)? } else { dense_a.view() }
+        let y = if layout < 2 { loose(b, short, true)? } else { dense_b.view() }
+        for op in [Binary.Add, Binary.Sub, Binary.Mul, Binary.Div] {
+            for swapped in [false, true] {
+                let got = if swapped { combine(y, op, x)? } else { combine(x, op, y)? }
+                let (u, v) = (x.broadcast_to(got.dims)?, y.broadcast_to(got.dims)?)
+                assert got.shape() == broadcast_shape(left, short)?
+                for i in 0..got.len() {
+                    let want = if swapped { one_result(flat(v, i), op, flat(u, i)) } else { one_result(flat(u, i), op, flat(v, i)) }
+                    assert Element.wide<T>(got.data[i]).to_bits() == want.to_bits()
+                }
+            }
+        }
+    }
+}
+
+test "broadcast arithmetic has the bits of one value at a time for every rank and layout" (seed: u64, mut t: std.Tape) {
+    check_broadcast<f64>(mut t)?
+    check_broadcast<f32>(mut t)?
+}
+
+test "one number on the left of an array keeps shapes and empty arrays" {
+    let one = Tensor.scalar<f64>(6.0)
+    let x = Tensor.from_vec<f64>([1, 3], [1.0, 2.0, 3.0])?
+    let got = one.view().div(x.view())?
+    assert got.shape() == [1, 3]
+    assert got.as_slice() == [6.0, 3.0, 2.0]
+    assert one.view().sub(Tensor.zeros<f64>([2, 0])?.view())?.shape() == [2, 0]
+    assert Tensor.ones<f64>([1, 1])?.view().sub(x.view().select(0, 0)?)?.shape() == [1, 3]
+}
