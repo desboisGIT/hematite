@@ -588,7 +588,8 @@ let own = v.histogram_edges([0.0, 1.0, 10.0, 100.0])?
 - `bins` is 10 unless you give it. Without a range the bins run from the smallest to the largest value.
 - Bin i holds the values from edge i up to, but not including, edge i + 1. The last bin includes its right edge. The returned edges always decide,
   also for a value that lies exactly on an edge.
-- Values outside the bins and NaNs are not counted.
+- Values outside the bins do not count. If the data contain NaN or infinity, give a range or your own edges.
+  NaNs then do not count. Without a range or edges, Hematite cannot infer the bounds and returns `.NotFinite`.
 - If the two ends are equal, they move by 0.5 to each side. Without a range, an empty array has bins from 0 to 1.
 - Edges are computed in f64 and rounded once, so the last digits can differ from NumPy. A range may be wider than the largest number, which NumPy refuses.
 - Your own edges may repeat and may be infinite.
@@ -672,6 +673,22 @@ An `.npz` file holds several arrays, each with a name. `np.savez` and `np.savez_
 
 `Tensor.from_text` reads a table of numbers, such as a CSV file, like `np.loadtxt`. `to_text` writes one, like `np.savetxt`. Both work in memory, so your
 application reads and writes the file.
+
+In `main`, skip one header line and write the numbers to a new file.
+Catch the error to see the line and column of a bad number.
+`Fs.read` returns bytes. Convert the text back to bytes for `Fs.write`.
+
+```blood
+let raw = std.sys.Fs.read("stations.csv")?
+let data = hematite.Tensor.from_text<f64>(raw, ',', 1) catch {
+    e => { std.sys.Stdio.write_out("$e\n")?; return }
+}
+let text = data.to_text()?
+std.sys.Fs.write("numbers.csv", std.bytes.of_str(text))?
+```
+
+If you control the input, write `nan` for a missing number. An empty field gives `.TextNumber`.
+Use `data.nan_reduce_axis(0, .Mean)?` to get each column's mean without the missing numbers.
 
 | Call | Result |
 |---|---|
@@ -837,11 +854,13 @@ A `Graph<T>` records operations as they run and gives the gradient of the result
 let g = hematite.Graph.new<f64>()
 let x = g.input(point.view())
 let loss = g.sum(g.mul(x, x)?)?
+let number = g.value(loss)?.get([])?
 let slopes = g.gradient(loss, [x])?
 let slope = g.value(slopes[0])?
 ```
 
-`input` copies an array into the graph and returns a `Node`, a small handle. `value` borrows the array behind a node.
+`input` copies an array into the graph and returns a `Node`, a small handle. `value` returns a borrowed `View`.
+A scalar loss has no axes, so read it with `get([])?`. A view's `as_slice()` returns an option because the values may be far apart in memory.
 `add`, `sub`, `mul`, `div`, `sum`, `reduce`, `reduce_axis` and `matmul` work like the array methods of the same name. Use `neg(x)` to change signs and `pow(x, exponent)` for a fixed exponent.
 `scale(x, by)` and `shift(x, by)` multiply or add one plain number, as the array methods do; the number has no
 gradient of its own, and for f32 it is first rounded to the nearest f32.
