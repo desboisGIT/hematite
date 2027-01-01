@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Faster `compare` and `where` on arrays and broadcast inputs. Selected values keep every bit, including NaN payloads.
 - Faster `assign`, `fill`, `concatenate` and `stack` copy or fill whole rows when possible. All values keep their bits.
 - Faster: `take` along the last axis, and `argmax_axis` and `argmin_axis` along rows. On an Apple M4 with 1024 × 1024 f64 values, taking columns went from 1053 to 275 µs and
   `argmax_axis` from 226 to 185 µs. On a Ryzen 7 7700X they went from 1068 to 455 µs and from 218 to 98 µs. Results are the same.
