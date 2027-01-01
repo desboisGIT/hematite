@@ -3102,3 +3102,5 @@ NumPy's time: 0.19 and 0.22 with 8 × 8 values in f32 and f64, 0.07 and 0.11 wit
 
 `benchmarks/pull_request.py` cannot compare two commits that pin different Blood versions, because one Blood refuses the locked packages of the
 other. It now says so and stops. The speed of 0.0.30 against 0.0.28 is not measured yet.
+
+v0.2.0 does not compile on 0.0.30 either, so `validation/migration.py` now compares with its recorded output, in `validation/v0.2.0-output.json`.
