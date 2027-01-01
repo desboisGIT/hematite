@@ -151,7 +151,7 @@ def main():
     if args.samples < 1:
         parser.error("--samples must be positive")
     result = {"environment": metadata(), "samples": args.samples, "warmup": 3, "rows": []}
-    if args.baseline == Path("build/measure-v03"):
+    if args.baseline == Path("build/measure-base"):
         from baseline import REVISION
         result["environment"]["baseline_revision"] = REVISION
     print(json.dumps(result["environment"]), flush=True)
