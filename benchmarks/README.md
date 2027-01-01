@@ -36,12 +36,11 @@ python benchmarks/programs/compare.py
 
 ## Everyday functions against NumPy
 
-Time of Hematite v0.5.1 divided by the time of NumPy 2.6.0, on an Apple M4 with one thread. Below 1.00, Hematite takes less time. The
+The survey table below comes from an **Apple M4** on one thread. Each ratio divides Hematite v0.5.1 time by NumPy 2.6.0 time. Below 1.00, Hematite takes less time. The
 arrays have 8 × 8, 128 × 128 and 1024 × 1024 values. Medians of 14 samples ([raw samples](results/apple-m4-survey.json)).
 
-**34 of these 55 functions take more than twice NumPy's time on one of the two larger sizes.** Bringing them down is
-[the main goal of v0.6](../docs/ROADMAP.md#v06-speed-and-memory). Sums, means and standard deviations do more work than NumPy's, because they are compensated.
-We have not measured this on Linux or on an Intel or AMD processor.
+**34 of these 55 functions took more than twice NumPy's time on one of the two larger sizes.**
+In that version, sums, means and standard deviations used compensation.
 Sums and means over a whole array are faster since then. See [the log](../docs/ENGINEERING.md#whole-array-sums-in-lanes).
 So are `add a column`, `add a row` and `diff of rows`, which take between 0.4 and 0.9 times the time of before.
 See [the log](../docs/ENGINEERING.md#2027-01-01--whole-programs-as-fast-as-numpy-184).
@@ -109,6 +108,29 @@ See [the log](../docs/ENGINEERING.md#2027-01-01--whole-programs-as-fast-as-numpy
 ```sh
 python benchmarks/survey.py --output build/survey.json
 ```
+
+## First results on Ryzen 7 7700X
+
+**Preliminary. Repeat both runs for the release.** We used Linux, Blood 0.0.30 and [commit 1d7ab78](https://github.com/desboisGIT/hematite/commit/1d7ab78).
+Each ratio is Hematite time divided by NumPy time. Across the twelve whole programs, the median was 0.61 in the first run and 0.64 in the second.
+
+| Program | Run 1 | Run 2 |
+|---|---:|---:|
+| spectrogram | 0.72 | 0.71 |
+| resample | 0.69 | 0.69 |
+| components | 1.28 | 1.35 |
+| logistic | 0.58 | 0.57 |
+| eliminate | 0.20 | 0.19 |
+| ratings | 0.88 | 0.87 |
+| options | 0.64 | 0.67 |
+| edges | 0.38 | 0.35 |
+| nearest | 0.91 | 1.02 |
+| clusters | 0.58 | 0.61 |
+| chain | 0.47 | 0.48 |
+| kalman | 0.02 | 0.02 |
+
+In the separate survey, 24 of 56 functions took more than twice NumPy's time.
+NumPy uses AVX-512 on this CPU. Blood targets x86-64-v3. Some Hematite functions also lacked a fast path.
 
 ## Equations and factorizations against NumPy
 

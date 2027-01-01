@@ -27,7 +27,7 @@ Below 1.00, Hematite takes less time. The median of the twelve ratios is **0.77*
 - `components` fills the missing cells with `where` ([#36](https://github.com/desboisGIT/hematite/issues/36)).
 - `options` takes the larger of each gain and zero ([#38](https://github.com/desboisGIT/hematite/issues/38)). Its ratio moved between 1.1 and 1.25 from run to run.
 
-`kalman` shows Blood's own loops more than Hematite, because Python is slow at single numbers. We have not measured Linux, Intel or AMD.
+`kalman` shows Blood's own loops more than Hematite, because Python is slow at single numbers. See also the [first Linux results on AMD](../README.md#first-results-on-ryzen-7-7700x).
 
 ## Run it
 

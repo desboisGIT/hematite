@@ -1,22 +1,24 @@
 ---
 name: hematite
-description: "NumPy-style arrays for Blood (.blood) code, with automatic differentiation and neural network training. f32 and f64 tensors (ndarrays) from the Hematite package. Use when a Blood program needs machine learning, training a small or medium neural network on the CPU, layers, convolution, dropout, Adam, SGD, cross-entropy, autograd, gradients, safetensors, numerical computing, statistics, arrays, matrix multiplication, linear systems, least squares, SVD or eigenvalues, broadcasting, elementwise math, masks, argmax, row selection, means, variance, covariance or correlation, random arrays, histograms, FFT, attention, batch normalization, CSV, .npz or .npy files, strided slices or a replacement for hand-written loops over floats. Not for GPU work, quantized model weights, or 2D/3D geometry."
+description: "NumPy-style arrays for Blood (.blood) code, with automatic differentiation and neural network training. f32 and f64 tensors (ndarrays) from the Hematite package. Use when a Blood program needs machine learning, training a small or medium neural network on the CPU, layers, convolution, dropout, Adam, SGD, cross-entropy, autograd, gradients, safetensors, numerical computing, statistics, arrays, matrix multiplication, linear systems, least squares, SVD or eigenvalues, broadcasting, elementwise math, masks, argmax, row selection, means, variance, covariance or correlation, random distributions, histograms, FFT, einsum, interp, linear algebra on stacks, attention, batch normalization, layer normalization, text tables, CSV, .npz or .npy files, strided slices or a replacement for hand-written loops over floats. Not for GPU work, quantized model weights, or 2D/3D geometry."
 ---
 
 # Hematite
 
 CPU arrays of f32 or f64 for Blood, with gradients and neural network training. Tested on Blood 0.0.28 and 0.0.30. Keep the project's `toolchain` pin.
 
+New in v0.6.0 are masked attention, batch normalization, FFTs, `einsum`, stacked solvers and `.npz` files.
+
 Call methods directly on tensors, as in `x.cos().scale(-0.5)?.shift(0.5)?`.
 Pass other tensors as views, as in `a.add(b.view())?`. Keep the owner alive for any borrowed result.
 
-CPU only. No integer tensors, sorting or recurrent layers. For parallel [products](https://github.com/desboisGIT/hematite/blob/v0.5.2/examples/threads.blood)
-or [reductions](https://github.com/desboisGIT/hematite/blob/main/examples/reductions.blood), copy the corresponding example.
+One thread by default. No integer tensors, sorting or recurrent layers. For parallel [products](https://github.com/desboisGIT/hematite/blob/v0.6.0/examples/threads.blood)
+or [reductions](https://github.com/desboisGIT/hematite/blob/v0.6.0/examples/reductions.blood), copy the corresponding example.
 
 ## Add it to a project
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.5.2
+blood pkg add github:desboisGIT/hematite@v0.6.0
 blood pkg add blas   # for matrix products, conv2d and gradients
 ```
 
@@ -121,8 +123,8 @@ pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
 - Tensors and views have `conv2d`, `max_pool2d`, `mean_pool2d`, `log_softmax` and `cross_entropy` too. There is no `softmax`: use `x.log_softmax()?.exp()`.
 - Test your own loss in f64 with `hematite.check_gradient(start.view(), |mut g, x| ...)?`. `error` should be below 1e-4.
 
-[Train a network](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/TRAINING.md) covers embeddings, random batches, saving and loading. The
-[convolutional digit reader](https://github.com/desboisGIT/hematite/tree/v0.5.2/examples/images) is a complete image model.
+[Train a network](https://github.com/desboisGIT/hematite/blob/v0.6.0/docs/TRAINING.md) covers embeddings, random batches, saving and loading. The
+[convolutional digit reader](https://github.com/desboisGIT/hematite/tree/v0.6.0/examples/images) is a complete image model.
 
 ## When the compiler refuses
 
@@ -150,7 +152,7 @@ If you already have a view, pass it as is. Use `let rng = std.rand.seeded(7)` fo
 
 | Need | Call |
 |---|---|
-| Multiply by a plain number, or add one | `x.scale(0.5)?`, `x.shift(1.0)?`, also on `g` |
+| Multiply by a plain number, or add one | `x.scale(0.5)?`, `x.shift(1.0)?`, or `g.scale(x, 0.5)?` and `g.shift(x, 1.0)?` |
 | Math on every value | `x.sqrt()`, `x.exp()`, `x.log()`, `x.pow(2.0)`, `x.abs()`, `x.clip(0.0, 1.0)?` |
 | Hyperbolic and inverse trig functions | `x.tanh()`, `x.sinh()`, `x.cosh()`, `x.asin()`, `x.acos()`, `x.atan()`. Also on graphs, as in `g.tanh(x)?`. |
 | Round or get signs | `x.floor()`, `x.ceil()`, `x.round()` (ties to even), `x.sign()` |
@@ -211,12 +213,12 @@ Variance divides by n by default. Pass `1` for n - 1. Covariance divides by n - 
 - A view owns metadata only. For independent values use `to_tensor()`.
   For reuse, prepare views outside the loop and pass a separate owner to
   `apply_into` or `matmul_into`. The output shape must match exactly.
-- Look up a NumPy function in [the table of 100 common calls](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/NUMPY.md). It also says what is missing.
-- Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/API.md) for negative slices, empty groups,
+- Look up a NumPy function in [the table of 100 common calls](https://github.com/desboisGIT/hematite/blob/v0.6.0/docs/NUMPY.md). It also says what is missing.
+- Read [the contracts](https://github.com/desboisGIT/hematite/blob/v0.6.0/docs/API.md) for negative slices, empty groups,
   reshape failures, signed zero and nonfinite inputs. Propagate typed errors.
 - When replacing hand-written loops, use the tested translations in
-  [the cookbook](https://github.com/desboisGIT/hematite/blob/v0.5.2/docs/COOKBOOK.md) and check its list of cases to leave alone.
+  [the cookbook](https://github.com/desboisGIT/hematite/blob/v0.6.0/docs/COOKBOOK.md) and check its list of cases to leave alone.
 - `covariance()` is accurate but slow for many columns. Use `covariance_blas()` with a native provider when that matters.
-- For large products without FFI, `provide { hematite.Portable }`. For small ones start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/v0.5.2/examples/main.blood). Accelerate and OpenBLAS use
-  [a trusted application root](https://github.com/desboisGIT/hematite/blob/v0.5.2/examples/native/main.blood). Preserve the
+- For large products without FFI, `provide { hematite.Portable }`. For small ones start with [blas.Ref](https://github.com/desboisGIT/hematite/blob/v0.6.0/examples/main.blood). Accelerate and OpenBLAS use
+  [a trusted application root](https://github.com/desboisGIT/hematite/blob/v0.6.0/examples/native/main.blood). Preserve the
   consumer's FFI policy. Keep the library itself free of FFI.

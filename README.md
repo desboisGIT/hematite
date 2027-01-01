@@ -9,7 +9,7 @@
 with slicing, broadcasting, statistics, linear algebra and gradients.
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.5.2
+blood pkg add github:desboisGIT/hematite@v0.6.0
 ```
 
 ```blood
@@ -33,7 +33,9 @@ Save it as `main.blood`, use the name of your package as the namespace, and run 
 - **Open about speed.** [55 functions timed against NumPy](benchmarks/README.md#everyday-functions-against-numpy), including the many where NumPy is faster.
 - **Made for coding agents too.** `npx skills add desboisGIT/hematite` installs a [tested guide](skills/hematite/SKILL.md).
 
-Tested on Blood 0.0.28 and 0.0.30. Blood is pre-alpha. Hematite runs on the CPU. There are no integer arrays or sorting yet: see [what is missing](docs/NUMPY.md).
+Tested on Blood 0.0.28 and 0.0.30. Blood is pre-alpha. See [what is missing](docs/NUMPY.md).
+
+**Limits** · No GPU, only `f32` and `f64`, no recurrent layers. One thread by default. Copy the [product](examples/threads.blood) or [reduction](examples/reductions.blood) example for more threads.
 
 Call methods directly on tensors. Pass other tensors as views, as in `a.add(b.view())?`. In the table, `g` takes graph nodes.
 
@@ -52,13 +54,16 @@ Call methods directly on tensors. Pass other tensors as views, as in `a.add(b.vi
 
 <a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-blood.png" width="838" alt="2x raw Blood. Times as fast as a plain Blood loop: exp 2.2x, log 2.4x, sin 2.0x, cos 2.0x. f64, 1024 by 1024 values, one thread, Apple M4."></a>
 
-Raw Blood is a plain loop that calls `exp`, `ln`, `sin` or `cos` on each number. Both pictures are from Blood 0.0.28. Blood 0.0.30 has faster loops: there
+These charts show v0.5.1. Raw Blood is a plain loop that calls `exp`, `ln`, `sin` or `cos` on each number. Both pictures are from Blood 0.0.28. Blood 0.0.30 has faster loops: there
 `exp` is 1.5 and `log` 1.9 times as fast as raw Blood, and `sin` and `cos` still 2.0 times. In f32, `exp` is still faster than NumPy, but `log`, `sin` and `cos`
 take 1.1 to 1.3 times as long. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
 and [where NumPy is faster](#evidence-and-limits).
 
-Use layers, optimizers and saved weights for small and medium networks. Start with [a complete example](#train-a-network) or
-[the training guide](docs/TRAINING.md). See [the roadmap](docs/ROADMAP.md).
+**New in [v0.6.0](CHANGELOG.md)**
+
+- Train with [batch normalization](docs/TRAINING.md#use-batch-normalization) and [masked attention](docs/TRAINING.md#use-attention).
+- Use `einsum`, solve [stacks of matrices](docs/API.md#stacks-of-matrices) and run [Fourier transforms](docs/API.md#fourier-transforms).
+- Read and write numeric text tables and NumPy `.npz` archives.
 
 <a href="docs/ROADMAP.md"><img src="site/roadmap.png" width="838" alt="Roadmap as a drill core: v0.1 arrays, v0.2 science, v0.3 f32 and linear algebra, v0.4 automatic differentiation, v0.5 neural networks, later GPU."></a>
 
@@ -67,28 +72,6 @@ Use layers, optimizers and saved weights for small and medium networks. Start wi
 **[Try the demo](https://desboisgit.github.io/hematite/examples/digits/):** draw a digit and a small neural
 network reads it in your browser. It was [trained and runs in Blood](examples/digits) with Hematite.
 
-- Borrow a buffer or transfer ownership of a `Vec`. Slice, reverse,
-  permute and broadcast without copying values.
-- Apply elementwise math, compare and select with masks, and find positions
-  of extremes. Join arrays, take differences and running totals.
-- Compute variance, covariance and correlation that stay accurate when small
-  differences sit on large values.
-- Draw repeatable random arrays and exchange `.npy` and `.npz` files with NumPy.
-- Read numeric tables, compute quantiles and histograms, and transform signals with `rfft`.
-- Use SIMD arithmetic, reuse dense outputs and reduce over signed axes.
-  f64 sums use Neumaier compensation.
-- Pick rows by position or mask, and write into slices.
-- Solve equations, fit least squares and factor matrices.
-- Get exact gradients of any order with `Graph`, and check them with `check_gradient`.
-- Train networks with convolution, pooling, attention, layer and batch normalization, dropout, gradient descent and Adam.
-- Exchange weights with Python as safetensors files.
-- Multiply vectors, matrices and broadcast batches through Blood's BLAS
-  service. Choose fast portable Blood or native Accelerate / OpenBLAS in the app.
-
-Hematite starts no threads. For parallel [matrix products](examples/threads.blood) or [reductions](examples/reductions.blood),
-copy the corresponding example into your program. A native BLAS can also run products on several threads.
-Some solvers come from [blood-numerics](https://github.com/gamenerds/blood-numerics), which it installs for you.
-
 ## Install
 
 You need [Blood](https://github.com/anomalyco/blood/releases) 0.0.28 or newer and Clang 16+ (on ARM, Blood 0.0.30 needs Clang 18+ or Apple Clang 17+). From nothing to a project
@@ -96,7 +79,7 @@ that is ready for the examples below:
 
 ```sh
 blood new examples && cd examples
-blood pkg add github:desboisGIT/hematite@v0.5.2
+blood pkg add github:desboisGIT/hematite@v0.6.0
 blood pkg add blas   # for matrix products, gradients, conv2d and covariance_blas
 ```
 
@@ -184,19 +167,18 @@ Save it as `xor.blood` beside `main.blood` and run `blood run --release examples
 loading weights. [The API](docs/API.md#training-a-model) has the exact rules.
 
 **How well it works.** The [convolutional digit reader](examples/images) trains, saves, loads and predicts in Blood. Over five seeds it read
-336 to 341 of 360 unseen digits, 93.83% on average. The same network in PyTorch read the same number for each seed.
-PyTorch was faster: training took 262 ms in Blood and 227 ms in PyTorch, at the median on one thread of an Apple M4.
+336 to 341 of 360 unseen digits, 93.83% on average. Median training time was 262 ms on one thread of an Apple M4.
 See the [raw results](benchmarks/results/apple-m4-images.json) and [how we measured](examples/images/README.md#five-seeds-on-apple-m4).
 
 ## Use it in your library
 
 You can depend on Hematite without passing anything on to your users: it asks for no
-capabilities and no FFI. `View.from_slice` borrows your buffers and `into_vec` hands them back, so nothing locks you in, and
-the application picks the matrix backend. If something stops you, [open an issue](https://github.com/desboisGIT/hematite/issues) with the call you were missing.
+capabilities and no FFI. `View.from_slice` borrows a buffer. `Tensor.into_vec` returns the owned values.
+The application picks the matrix backend. If something stops you, [open an issue](https://github.com/desboisGIT/hematite/issues) with the call you were missing.
 
 ## Choosing a backend
 
-The first example uses `blas.Ref`, which suits small products. For larger ones write
+The Gram matrix example uses `blas.Ref`, which suits small products. For larger ones write
 `provide { hematite.Portable }`: pure Blood, no installation, and about 20 times
 faster at 512 × 512 ([measurements](benchmarks/README.md#v030)). For the fastest products, use `blood pkg add blas.cblas --allow-ffi`
 in the application and select the providers shown in
@@ -250,13 +232,13 @@ tolerances because providers can round differently.
 
 In the [published runs](benchmarks/README.md), 512×512 products with native
 BLAS were within 10% of NumPy's median on every host. Accuracy has a price.
-On an Apple M4, compensated f64 totals of 1024 × 1024 values take about twice as long as NumPy's default sum.
+In the Apple M4 measurements, compensated f64 totals of 1024 × 1024 values took about twice as long as NumPy's default sum.
 Column statistics took up to 2.6×. Default covariance took 21× as long at 128
 columns, or 1.7× with `covariance_blas`. Those numbers describe the measured
 cases. See the [raw samples](benchmarks/results) for sizes, spread and machine details.
 
-On large arrays, `concatenate`, `compare`, `where`, `maximum` and the largest value took 5 to 31× as long as NumPy. Making them faster is
-the goal of v0.6. See [55 functions against NumPy](benchmarks/README.md#everyday-functions-against-numpy).
+In v0.5.1 on large arrays, `concatenate`, `compare`, `where`, `maximum` and the largest value took 5 to 31× as long as NumPy.
+See [55 functions against NumPy](benchmarks/README.md#everyday-functions-against-numpy).
 
 ## Help build it
 

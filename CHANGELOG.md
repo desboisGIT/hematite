@@ -1,102 +1,36 @@
 # Changelog
 
-## Unreleased
+## v0.6.0 · DATE
 
-- Faster Fourier transforms on groups of lines. On an Apple M4, `rfft` on 128 f64 rows of length 1000 went from 211 to 146 µs and at 1009 from 1816 to 1451 µs. Some single lines took up to 5.1% longer. See [the measurements](docs/ENGINEERING.md#fourier-transforms-with-mixed-factors).
-- The speed survey now includes `shift`. On an Apple M4, [all functions in #193](docs/ENGINEERING.md#2027-01-01--everyday-functions-measured-again-193) took at most 1.84 times NumPy’s time by the median at both sizes.
-- Faster: products with few columns, a matrix times a vector, arithmetic between an array and a row or a column, one number divided by an array, `hypot`, and `interp` with
-  positions in order. Results keep their bits. [Twelve whole programs](benchmarks/programs/README.md) now take 0.77 times NumPy's time by the median on an Apple M4, and 1.32 before.
-  One of them, a spectrogram, still takes twice NumPy's time.
-- On an Apple M4, `rfft` on 128 rows of 256 f64 values went from 44.5 to 31.8 µs and `irfft` from 42.3 to 30.9 µs. See [the measurements](docs/ENGINEERING.md#short-real-fourier-transforms-191).
-- New: array methods can be called on a tensor without `.view()`, as in `phase.cos().scale(-0.5)?.shift(0.5)?`.
-  Other array arguments still take views. Existing calls keep their meaning.
-- New: `solve`, `inverse`, `cholesky`, `qr`, `svd` and `eigen_symmetric` take stacks of matrices, with any number of leading axes, like NumPy 2. `solve` broadcasts
-  them. Each result has the bits of a call with that matrix alone. On an Apple M4, 1000 systems of 3 × 3 take about two fifths of the time of a loop, and of NumPy's time.
-  No stack we measured took more than twice NumPy's time. See [the API](docs/API.md#stacks-of-matrices). `cholesky` of one matrix is faster too, by about a quarter with 32 to 128 rows.
-- New: `Graph.tanh`, `sinh`, `cosh`, `asin`, `acos` and `atan`, with gradients of any order. By [@CodewChinmay](https://github.com/CodewChinmay).
-- `pow(2.0)`, `pow(1.0)` and `pow(-1.0)` compute `x * x`, a copy and `1 / x` directly. By [@tedin7](https://github.com/tedin7).
-- Fixed: `solve`, `inverse`, `least_squares` and `determinant` with values near the limits of f64. Some gave infinity although the answer is an ordinary number,
-  and some matrices with very large and very small values were called `Singular`. Other results keep their bits, and the speed is the same.
-- Fixed: a matrix with values near 1e308 beside very small ones could give a wrong number without an error in `solve` and `inverse`, zeros in `least_squares`, and infinity in
-  `determinant`. An answer that overflowed on the way is now computed again in a slower way that cannot overflow.
-- Developed and tested on Blood 0.0.30.
-- New: `Graph.attention`, scaled dot-product attention with an optional mask, for any number of heads, and `Mask.causal` for texts. A query that may attend to
-  nothing gives zeros. [The guide](docs/TRAINING.md#use-attention) shows several heads, and [an example](examples/recall.blood) shows what attention changes.
-- New: `Graph.batch_norm` for training, which also gives the mean and variance of the batch, and `Graph.batch_norm_saved` for use after training. See
-  [the guide](docs/TRAINING.md#use-batch-normalization). Values, slopes and second derivatives of both layers are compared with saved results of PyTorch.
-- `solve`, `inverse`, `determinant`, `cholesky`, `eigen_symmetric`, `svd` and `least_squares` are faster on larger matrices. On an Apple M4 with 512 rows,
-  `eigen_symmetric` takes a third of the time and `svd` about two fifths. `solve`, `inverse` and `cholesky` take between three fifths and three quarters there, and between 45% and 61% with 128 rows.
-  From 4 to 512 rows, all but `determinant` and `least_squares`, which we did not compare, take less than twice NumPy's time. See [the measurements](benchmarks/README.md#equations-and-factorizations-against-numpy).
-  The last digits of results can change from 16 rows on, and so can the signs of singular vectors and eigenvectors. The errors are the same. `svd` and `eigen_symmetric` take the old time
-  when some rows or columns are more than a thousand times smaller than others.
-- `Graph.batch_norm` and `Graph.layer_norm` share one faster step. On an Apple M4, a training step with `layer_norm` on 1,024 rows of 256 values takes a third of the
-  time in f64 and a quarter in f32. `batch_norm` takes less time than the same formula written with other graph operations. The last bits of `layer_norm` can differ
-  from v0.5.1.
-- New: `Graph.einsum`, `Graph.variance`, `Graph.stddev`, `Graph.variance_axis`, `Graph.stddev_axis`, `Graph.cumsum`, `Graph.maximum` and `Graph.minimum`,
-  with gradients of any order and the same values as the array functions. The slope of a deviation is 0 where all elements are equal. Two equal elements of
-  `maximum` or `minimum` share the slope. On an Apple M4, a training step of an attention layer takes about a fifth to a quarter less time with `einsum` than
-  with `matmul` and `permute`. See [the API](docs/API.md#gradients).
-- New: `hematite.permutation(n, mut rng)?` gives a random order for `take`, for example to shuffle the rows before each round of training. `hematite.choice` and
-  `hematite.weighted_choice` pick positions at random, with or without repeats. `Tensor.integers`, `exponential`, `gamma`, `poisson` and `binomial` draw from more
-  distributions. The same seed gives the same bits on every system. On an Apple M4, for 1,000,000 values, most take less time than NumPy, and none takes more than one and a half
-  times as long. See [the API](docs/API.md#random-numbers).
-- New: `x.interp(positions, values)?` reads values between known points, like `np.interp`. `a.convolve(v)?` and `a.correlate(v)?` slide one vector over another, with
-  the modes `.Full`, `.Same` and `.Valid`. `average` and `average_axis` take weights, and `trapezoid_axis` and `trapezoid_axis_at` give the area under measured
-  points. On an Apple M4 all of them take less than twice NumPy's time, and most take less than NumPy. See [the API](docs/API.md#interpolation-and-convolution).
-  `hematite.Error` has a new variant, `ZeroWeight`.
-- New: `len()` on `Indices` and `Mask`, as on tensors and views.
-- New: `Tensor.from_text<f64>(text)?` reads a table of numbers such as a CSV file into a matrix, like `np.loadtxt`, and `v.to_text()?` writes one, like
-  `np.savetxt`. You choose the separator and the number of lines to skip. Written numbers read back to the same bits. Errors name the line and the
-  column. On an Apple M4, reading takes between a fifth and a third of NumPy's time. See [the API](docs/API.md#tables-as-text). `hematite.Error`
-  has three new variants: `TextNumber`, `TextColumns` and `TextSeparator`.
-- New: `.npz` files, NumPy's archive of several arrays. `to_npz` writes one that `np.load` opens. `from_npz` reads all arrays, `Tensor.from_npz` reads one by name, and
-  `npz_names` lists them. Files from `np.savez` and `np.savez_compressed` can be read, in f32 and f64. See [the API](docs/API.md#several-arrays-in-one-file).
-  `hematite.Error` has three new variants: `InvalidNpz`, `UnsupportedNpz` and `UnknownName`.
-- New: `a.allclose(b)?` compares two arrays with a relative and an absolute tolerance, like `np.allclose`. By [@CodewChinmay](https://github.com/CodewChinmay).
-- New: `floor`, `ceil`, `round` and `sign`, and `a.hypot(b)?` for pairs. `round` sends halfway values to the even number, like NumPy.
-  By [@CodewChinmay](https://github.com/CodewChinmay).
-- New: `tanh`, `sinh`, `cosh`, `asin`, `acos` and `atan`, within two units in the last place. By [@CodewChinmay](https://github.com/CodewChinmay).
-- New: `median`, `quantile` and `quantile_axis`, like `np.median` and `np.quantile`. Infinities count as ordinary values.
-  By [@Nitjsefnie](https://github.com/Nitjsefnie).
-- New: `hematite.einsum("bij,bjk->bik", [x.view(), y.view()])?` names axes with letters, like `np.einsum`, for one or two arrays: products, batches of
-  products, transposes, diagonals, traces and sums. [The API](docs/API.md#einsum) lists what is left out. `Error` has four new cases for it.
-- `maximum`, `minimum`, `is_finite`, `is_nan`, `convert` and `count_true` take less time, with the same bits as before. On an Apple M4 with 1024 × 1024
-  values, `maximum` takes about a quarter of the time or less, and `is_finite` about a fifth or less.
-- `sum`, and `reduce` with `.Sum` or `.Mean`, add a whole array in several lanes. On an Apple M4 with 1024 × 1024 values they take about a third of the
-  time in f64 and a tenth in f32. The last digit of a result can change. An f32 sum whose values cancel almost completely can be less accurate than
-  before. [The API](docs/API.md#reductions) says when.
-- `pow` and `log1p` now compute four values at a time, and so does `tan`. All three have an error limit of one unit in the last place. On an Apple M4
-  they take between a sixth and three fifths of the time.
-- `exp`, `log`, `sin` and `cos` compute f32 arrays in f32, eight values at a time, and take less than half the time. The limit of one unit in the last
-  place stays. The results were almost always the nearest f32 value before. Now the last digit can differ.
-- `variance` and `stddev` of a whole array use the lanes of `sum`. With 1024 × 1024 values they take about a thirteenth of the time in f32 and a fifth
-  in f64. The last digit of a result can change.
-- `scale`, `shift`, `convert`, and `add`, `sub`, `mul` and `div` of two dense arrays of the same shape write each result once, with the same bits as before.
-  On an Apple M4 with 1024 × 1024 values, `scale` and `shift` take about two fifths of the time they took in v0.5.1.
-- Views of up to four axes allocate nothing, so slicing and transposing take about a third of the time. On an Apple M4, `add` for two 8 × 8 arrays takes
-  about two thirds of the time. Results did not change.
-- `Tensor.normal` and `Tensor.he_normal` take about two fifths of the time. The same seed gives the same bits and leaves the generator in the same state.
-- `take` of rows, and `to_tensor` of views that are not dense, copy whole blocks. On an Apple M4 with 1024 × 1024 values, taking rows and copying every
-  second column take between a fifth and a half of the time. The bits did not change.
-- Sums, means, variances and standard deviations of columns, such as `reduce_axis(0, .Sum)`, work on 16 columns at a time, and `argmin` and `argmax` on
-  several values. On an Apple M4 with 1024 × 1024 values, column sums take about a third of the time in f32 and at most two thirds in f64, `stddev_axis(0)` a tenth and
-  three fifths, and `argmax` about a seventh or less. Results did not change.
-- New: large reductions on several threads, with [one file to copy](examples/reductions.blood). Hematite itself still starts no thread. Every number of
-  threads gives the same bits. On an Apple M4 with 1024 × 1024 f64 values, four threads take about a third of the time for a sum. The last digit of a whole
-  sum or mean can differ from `v.sum()`. The new functions `block_count`, `reduce_block` and `reduce_blocks` do the work. See [the API](docs/API.md#reductions-on-several-threads).
-- New: `unique`, `unique_counts`, `intersect1d`, `union1d`, `setdiff1d` and `isin`, with the rules of NumPy for NaN. New: `histogram` with a number of bins and
-  an optional range, and `histogram_edges` with your own edges. On an Apple M4 with 1,048,576 values they take less time than NumPy 2.6.0, except `isin` with ten
-  values to find or fewer. See [the API](docs/API.md#unique-values-and-sets).
-- New: `nan_sum`, `nan_reduce`, `nan_variance` and `nan_stddev` leave NaN out, like `np.nansum`, `np.nanmean`, `np.nanmin`, `np.nanmax`, `np.nanvar` and `np.nanstd`.
-  The last three also work along an axis, as `nan_reduce_axis`, `nan_variance_axis` and `nan_stddev_axis`. Without NaN they give the bits of the functions
-  without `nan_`. See [the API](docs/API.md#without-nan).
-- New: `nan_median`, `nan_quantile` and `nan_quantile_axis`, like `np.nanmedian` and `np.nanquantile`. Infinities count as ordinary values.
-- New: `product` and `product_axis`, like `np.prod`. Only the result can overflow or underflow, not a step before it.
-  On an Apple M4, products of the columns of 1024 × 1024 values take at most twice NumPy's time.
-- New: `any_axis`, `all_axis` and `count_true_axis` for masks.
-- New: Fourier transforms of any length and along any axis, like `np.fft`. `x.rfft()?` takes real values and `z.irfft(n)?` returns them. `fft` and `ifft` take complex values,
-  as a `hematite.Complex` with one tensor of real and one of imaginary parts. `Tensor.rfftfreq` and `Tensor.fftfreq` give the frequencies. On an Apple M4 most
-  measured lengths take between three fifths and one and a half times NumPy's time. See [the API](docs/API.md#fourier-transforms).
+### Before you upgrade
+
+- If you match every `hematite.Error`, add cases for `ZeroWeight`, `EinsumText`, `EinsumOutput`, `EinsumInputs`, `EinsumSize`, `TextNumber`, `TextColumns`, `TextSeparator`, `InvalidNpz`, `UnsupportedNpz` and `UnknownName`.
+- Whole-array sums, means, variances and standard deviations can round differently. If positive and negative f32 values nearly cancel, [convert to f64 before summing](docs/API.md#reductions). Parallel sums and means can differ from serial ones even though changing the thread count gives the same bits.
+- Check tolerances for `layer_norm`, `tan`, `log1p`, `pow` and f32 `exp`, `log`, `sin` and `cos`. The last digit can change.
+- From 16 rows up, linear algebra results can change in the last digits. Eigenvectors and singular vectors can change sign. On extremely uneven scales a singular system can return large values instead of `Singular`.
+- Six [matrix operations](docs/API.md#stacks-of-matrices) now accept extra leading axes. For one right-hand vector per matrix, pass `solve` a column per system, shaped `[batch, rows, 1]`.
+
+### New
+
+- Call array methods directly on tensors. In `a.add(b.view())?`, only the second tensor needs a view. Existing calls still work.
+- Train with [batch normalization](docs/TRAINING.md#use-batch-normalization) and [attention](docs/TRAINING.md#use-attention). Save running statistics for prediction. Use causal masks for text. A fully masked query returns zeros.
+- Use `einsum` on one or two arrays or graph nodes. Differentiate variance, standard deviation, cumulative sums and pairwise minima and maxima.
+- Solve and factor stacks of matrices. Transform real or complex signals along any axis. Interpolate, convolve, correlate, take weighted means and integrate by the trapezoid rule.
+- Read and write [text tables](docs/API.md#tables-as-text) and [NumPy archives](docs/API.md#several-arrays-in-one-file), including reading compressed archives.
+- Shuffle rows, sample with weights and draw integers, exponential, gamma, Poisson or binomial values.
+- Count unique values, combine sets and build histograms. Skip NaNs in statistics, take products and reduce masks by axis. Masks and indices now have `len()`.
+- [@Nitjsefnie](https://github.com/Nitjsefnie) added medians and quantiles. [@CodewChinmay](https://github.com/CodewChinmay) added `allclose`, rounding, signs, `hypot`, and hyperbolic and inverse trigonometric functions for arrays and graphs.
+
+### Faster
+
+- On an Apple M4, [twelve programs](benchmarks/programs/README.md) took 0.77 times NumPy's time at the median, down from 1.32. The spectrogram still took twice NumPy's time.
+- Views with up to four axes store their shape and strides inline. Large [reductions](examples/reductions.blood) can use several threads.
+- [@tedin7](https://github.com/tedin7) added direct paths for squares, copies and reciprocals in `pow`.
+
+### Fixed
+
+- Extreme values could cause false singularity errors, zeros or infinities in `solve`, `inverse`, `least_squares` and `determinant`. [Some badly scaled systems remain unreliable](docs/ENGINEERING.md#what-stays-wrong).
+- Gamma draws with a large scale could round to zero before scaling.
 
 ## v0.5.2 · Works with newer Blood
 
