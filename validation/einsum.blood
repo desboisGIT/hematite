@@ -33,7 +33,7 @@ fn run<T: hematite.Element + Copy + std.Storable>(text: str, bytes: [u8], mut at
         at += 8 + size
     }
     let views: Vec<hematite.View<T>> = []
-    for x in inputs { views.push(view(x)?) }
+    for i in 0..inputs.len() { views.push(view(inputs[i])?) }
     provide { hematite.Portable } {
         let npy: Vec<u8> = []
         try { npy = hematite.einsum(text, views)?.view().to_npy()? } catch {
