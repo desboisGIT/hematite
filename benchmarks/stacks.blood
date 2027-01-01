@@ -1,0 +1,91 @@
+// Time equations and factorizations of 1000 square matrices, for stacks.py: one call for the stack, or a loop that joins its results.
+// Each row gives the way, job, rows, element bytes, and the best and median ns for all matrices.
+namespace benchmarks.stacks
+
+const COUNT: u64 = 1000
+
+fn whole<T: hematite.Element + Copy + std.Storable>(a: hematite.View<T>, b: hematite.View<T>, s: hematite.View<T>, job: u64) -> f64 fails { hematite.Error } {
+    let out = match job {
+        0 => a.solve(b)?,
+        1 => a.inverse()?,
+        2 => s.cholesky()?,
+        3 => s.eigen_symmetric()?.vectors,
+        4 => a.svd()?.u,
+        _ => a.qr()?.q,
+    }
+    hematite.Element.wide<T>(out.as_slice()[out.len() - 1])
+}
+
+fn add<T: hematite.Element + Copy + std.Storable>(mut out: Vec<T>, move x: hematite.Tensor<T>) { out.append_copy(x.into_vec()) }
+
+fn looped<T: hematite.Element + Copy + std.Storable>(a: hematite.View<T>, b: hematite.View<T>, s: hematite.View<T>, job: u64) -> f64 fails { hematite.Error } {
+    let first = Vec.with_capacity<T>(a.len())
+    let second = Vec.with_capacity<T>(a.len())
+    let third = Vec.with_capacity<T>(a.len())
+    for i in 0..COUNT.to_i64() {
+        match job {
+            0 => { add(mut first, a.select(0, i)?.solve(b.select(0, i)?)?) },
+            1 => { add(mut first, a.select(0, i)?.inverse()?) },
+            2 => { add(mut first, s.select(0, i)?.cholesky()?) },
+            3 => {
+                let hematite.Eigen { values, vectors } = s.select(0, i)?.eigen_symmetric()?
+                add(mut first, vectors)
+                add(mut second, values)
+            },
+            4 => {
+                let hematite.Svd { u, values, vt } = a.select(0, i)?.svd()?
+                add(mut first, u)
+                add(mut second, values)
+                add(mut third, vt)
+            },
+            _ => {
+                let hematite.Qr { q, r } = a.select(0, i)?.qr()?
+                add(mut first, q)
+                add(mut second, r)
+            },
+        }
+    }
+    let last = 0.0f64
+    for xs in [first, second, third] { if !xs.is_empty() { last += hematite.Element.wide<T>(xs[xs.len() - 1]) } }
+    last
+}
+
+fn measure<T: hematite.Element + Copy + std.Storable>(bytes: u64) needs { std.sys.Host } fails { std.sys.IoError, hematite.Error, blas.Error } {
+    for n in [3u64, 4, 8, 32] {
+        let rng = std.rand.seeded(5)
+        let a = hematite.Tensor.normal<f64>([COUNT, n, n], mut rng)?
+        let b = hematite.Tensor.normal<f64>([COUNT, n, 1], mut rng)?.view().convert<f64, T>()
+        // Something on the diagonal, so that f32 stays positive definite.
+        let square = provide { hematite.Portable } { a.view().transpose()?.matmul(a.view())? }
+        let s = square.view().add(hematite.Tensor.eye<f64>(n)?.view())?.view().convert<f64, T>()
+        let x = a.view().convert<f64, T>()
+        for job in 0..6u64 {
+            let samples: u64 = if n == 32 { 6 } else { 16 }
+            let times: [Vec<u64>; 2] = [[], []]
+            // Both ways take turns, so that other programs disturb them alike.
+            for sample in 0..samples {
+                for way in 0..2u64 {
+                    let start = std.perf.now_ns()
+                    if way == 0 {
+                        let _ = whole(x.view(), b.view(), s.view(), job)?.black_box()
+                    } else {
+                        let _ = looped(x.view(), b.view(), s.view(), job)?.black_box()
+                    }
+                    // The first sample only warms the caches.
+                    if sample != 0 { times[way].push(std.perf.now_ns() - start) }
+                }
+            }
+            for way in 0..2u64 {
+                times[way].sort()
+                std.sys.Stdio.write_out("$way $job $n $bytes ${times[way][0]} ${times[way][times[way].len() / 2]}\n")?
+            }
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, hematite.Error, blas.Error } {
+    provide { std.sys.Host } {
+        measure<f64>(8)?
+        measure<f32>(4)?
+    }
+}

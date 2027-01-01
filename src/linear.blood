@@ -5,10 +5,29 @@ namespace hematite
 // All work in f64. f32 matrices are widened first and results rounded once.
 // Every input is checked before any work starts.
 
-priv struct Dense {
-    data: Vec<f64>
+// Sizes of a matrix or a stack of them.
+priv struct Stack {
+    // The axes before the last two.
+    lead: Vec<u64>
+    // Zero also when the matrices are empty, because then there is no work.
+    count: u64
     rows: u64
     columns: u64
+}
+
+priv fn stack_of<T: Element + Copy + std.Storable>(a: View<T>) -> Stack {
+    let last = a.rank() - 1
+    let rows = a.shape()[last - 1]
+    let columns = a.shape()[last]
+    Stack { lead: a.shape()[0..last - 1].to_vec(), count: if a.is_empty() { 0 } else { a.len() / (rows * columns) }, rows, columns }
+}
+
+// A result with `own` axes for each matrix.
+priv fn Stack.result<T: Element + Copy + std.Storable>(m: Stack, own: [u64], move data: Vec<f64>) -> Tensor<T> fails { Error } {
+    if m.lead.is_empty() { return rounded(own, data)? }
+    let shape = m.lead.clone()
+    for d in own { shape.push(d) }
+    rounded(shape, data)?
 }
 
 priv fn refusal(e: linalg.Error) -> Error {
@@ -19,82 +38,155 @@ priv fn refusal(e: linalg.Error) -> Error {
     }
 }
 
-priv fn dense_matrix<T: Element + Copy + std.Storable>(a: View<T>) -> Dense fails { Error } {
-    if a.rank() != 2 { fail .Rank { expected: 2, actual: a.rank() } }
+// At least a matrix, and everything finite.
+priv fn check_matrices<T: Element + Copy + std.Storable>(a: View<T>) fails { Error } {
+    if a.rank() < 2 { fail .Rank { expected: 2, actual: a.rank() } }
     if !a.is_finite().all() { fail .NotFinite }
-    Dense { rows: a.shape()[0], columns: a.shape()[1], data: a.convert<T, f64>().into_vec() }
 }
 
-priv fn square_matrix<T: Element + Copy + std.Storable>(a: View<T>) -> Dense fails { Error } {
-    let m = dense_matrix(a)?
-    if m.rows != m.columns { fail .NotSquare { rows: m.rows, columns: m.columns } }
-    m
+priv fn check_square<T: Element + Copy + std.Storable>(a: View<T>) fails { Error } {
+    check_matrices(a)?
+    let last = a.rank() - 1
+    if a.shape()[last - 1] != a.shape()[last] { fail .NotSquare { rows: a.shape()[last - 1], columns: a.shape()[last] } }
 }
 
-// The lower triangle with zeros above the diagonal, whatever `a` holds there.
-priv fn lower_triangle<T: Element + Copy + std.Storable>(a: View<T>) -> Dense fails { Error } {
+// For functions that take no stack.
+priv fn only_matrix<T: Element + Copy + std.Storable>(a: View<T>) fails { Error } {
     if a.rank() != 2 { fail .Rank { expected: 2, actual: a.rank() } }
-    let n = a.shape()[0]
-    if n != a.shape()[1] { fail .NotSquare { rows: n, columns: a.shape()[1] } }
-    let data = a.convert<T, f64>().into_vec()
-    for i in 0..n {
-        for j in 0..n {
-            if j > i {
-                data[i * n + j] = 0.0
-            } else if !data[i * n + j].is_finite() {
-                fail .NotFinite
-            }
+}
+
+// Matrix i of a stack that is not empty.
+priv fn one_matrix<T: Element + Copy + std.Storable>(a: View<T>, i: u64) -> Vec<f64> {
+    if a.rank() == 2 { return widened(a) }
+    let lead = a.rank() - 2
+    let own = a.shape()[lead..]
+    let base = offset_at(a.layout.base, a.shape()[0..lead], a.strides(), i)
+    let layout = Layout { dims: Axes.from_slice(own, 0u64), steps: Axes.from_slice(a.strides()[lead..], 0i64), base, count: own[0] * own[1] }
+    widened(View { data: a.data, layout })
+}
+
+priv fn widened<T: Element + Copy + std.Storable>(a: View<T>) -> Vec<f64> { a.convert<T, f64>().into_vec() }
+
+// The lower triangles with zeros above the diagonal, whatever `a` holds there.
+priv fn lower_triangles<T: Element + Copy + std.Storable>(a: View<T>) -> Vec<f64> fails { Error } {
+    if a.rank() < 2 { fail .Rank { expected: 2, actual: a.rank() } }
+    let m = stack_of(a)
+    let n = m.rows
+    if n != m.columns { fail .NotSquare { rows: n, columns: m.columns } }
+    let data = widened(a)
+    for k in 0..m.count {
+        for i in 0..n {
+            let at = (k * n + i) * n
+            let row = data.slice_mut(at, at + n)
+            for j in 0..i + 1 { if !row[j].is_finite() { fail .NotFinite } }
+            for j in i + 1..n { row[j] = 0.0 }
         }
     }
-    Dense { rows: n, columns: n, data }
+    data
 }
 
-// One column for a vector, otherwise the columns of the matrix.
-priv fn right_side<T: Element + Copy + std.Storable>(b: View<T>, rows: u64) -> Dense fails { Error } {
-    if b.rank() != 1 && b.rank() != 2 { fail .Rank { expected: 2, actual: b.rank() } }
-    if b.shape()[0] != rows { fail .RightSide { expected: rows, actual: b.shape()[0] } }
+// The axis of the rows of a right side: a vector has one column.
+priv fn right_side<T: Element + Copy + std.Storable>(b: View<T>, rows: u64) -> u64 fails { Error } {
+    if b.rank() == 0 { fail .Rank { expected: 2, actual: 0 } }
+    let axis = if b.rank() == 1 { 0 } else { b.rank() - 2 }
+    if b.shape()[axis] != rows { fail .RightSide { expected: rows, actual: b.shape()[axis] } }
     if !b.is_finite().all() { fail .NotFinite }
-    let columns: u64 = if b.rank() == 1 { 1 } else { b.shape()[1] }
-    Dense { rows, columns, data: b.convert<T, f64>().into_vec() }
+    axis
 }
 
 priv fn rounded<T: Element + Copy + std.Storable>(shape: [u64], move data: Vec<f64>) -> Tensor<T> fails { Error } {
     Tensor.from_vec<T>(shape, Element.from_wide<T>(data))?
 }
 
-// Solvers store vectors as rows. Return them as columns.
-priv fn as_columns<T: Element + Copy + std.Storable>(rows: [f64], count: u64, size: u64) -> Tensor<T> fails { Error } {
-    View.from_slice<f64>([count, size], rows)?.transpose()?.convert<f64, T>()
+// Solvers store vectors as rows. Append them as columns, for one of `times` matrices.
+priv fn keep_columns(mut out: Vec<f64>, rows: [f64], count: u64, size: u64, times: u64) {
+    if out.is_empty() { out.reserve(times * rows.len()) }
+    for j in 0..size { append_row(mut out, Row { data: rows, base: j.to_i64(), step: size.to_i64() }, count) }
 }
 
-/// Solve a x = b for a square matrix. `b` is one vector or a matrix of columns,
-/// and the result has the shape of `b`. Fails with `Singular` on an exact zero pivot.
+/// Solve a x = b for a square matrix or a stack of them. `b` is one vector for every matrix when it has one axis. Otherwise it
+/// holds matrices of columns, and the leading axes of `a` and `b` broadcast. Fails with `Singular` when a matrix has an exact zero pivot.
 /// A nearly singular matrix gives a result with a large error, as in NumPy.
 pub fn View.solve<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
-    let m = square_matrix(a)?
-    let rhs = right_side(b, m.rows)?
-    let x = factor_solve(move m.data, move rhs.data, m.rows, rhs.columns) catch { e => fail refusal(e) }
-    rounded(b.shape(), x)?
+    check_square(a)?
+    let n = a.shape()[a.rank() - 1]
+    let axis = right_side(b, n)?
+    if a.rank() == 2 && axis == 0 {
+        let x = widened(b)
+        let first = [0u64]
+        if n != 0 { solve_all(a, 1, mut x, first[0..if x.is_empty() { 0 } else { 1 }])? }
+        return rounded(b.shape(), x)?
+    }
+    let lead = a.shape()[0..a.rank() - 2]
+    let count = volume(lead)?
+    let shape = broadcast_shape(lead, b.shape()[0..axis])?
+    let sides = volume(shape)?
+    // Steps between matrix numbers instead of elements.
+    let steps = expand_steps(lead, Axes.view_of(dense(lead, count).steps), shape)?
+    let stack = shape.clone()
+    for d in b.shape()[axis..] { shape.push(d) }
+    let x = widened(b.broadcast_to(shape)?)
+    if sides != 0 && n != 0 {
+        let owners = Vec.from_fn(if x.is_empty() { 0 } else { sides }, |i| offset_at(0, stack, Axes.view_of(steps), i).to_u64())
+        solve_all(a, count, mut x, owners)?
+    }
+    rounded(shape, x)?
 }
 
-/// Inverse of a square matrix. Prefer `solve` when you only need a product with the inverse.
+// Solve for the right sides in x, each with its matrix in `owners`. Without columns there are none, but a singular matrix is still refused.
+priv fn solve_all<T: Element + Copy + std.Storable>(a: View<T>, count: u64, mut x: Vec<f64>, owners: [u64]) fails { Error } {
+    let n = a.shape()[a.rank() - 1]
+    let columns = if owners.is_empty() { 0 } else { x.len() / (owners.len() * n) }
+    if n < LU_FROM {
+        let data = widened(a)
+        solve_stack(mut data, n, mut x, columns, owners) catch { e => fail refusal(e) }
+    } else {
+        solve_large_stack(count, |k| one_matrix(a, k), n, mut x, columns, owners) catch { e => fail refusal(e) }
+    }
+}
+
+// For the graph, whose gradient rule knows one system only.
+priv fn solve_one<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
+    if b.rank() > 2 || a.rank() > 2 {
+        only_matrix(a)?
+        check_square(a)?
+        only_matrix(b)?
+    }
+    a.solve(b)?
+}
+
+/// Inverse of a square matrix, or of each matrix in a stack. Prefer `solve` when you only need a product with the inverse.
 pub fn View.inverse<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> fails { Error } {
-    let m = square_matrix(a)?
-    let x = factor_inverse(move m.data, m.rows) catch { e => fail refusal(e) }
+    check_square(a)?
+    let n = a.shape()[a.rank() - 1]
+    if n < LU_FROM {
+        let x = if a.is_empty() { [] } else { invert_stack(mut widened(a), n) catch { e => fail refusal(e) } }
+        return rounded(a.shape(), x)?
+    }
+    let count = a.len() / (n * n)
+    let x: Vec<f64> = []
+    for i in 0..count { keep_result(mut x, invert_large(one_matrix(a, i), n) catch { e => fail refusal(e) }, count) }
     rounded(a.shape(), x)?
 }
 
 /// Can overflow or underflow for large matrices. The empty matrix has determinant 1.
 pub fn View.determinant<T: Element + Copy + std.Storable>(a: View<T>) -> T fails { Error } {
-    let m = square_matrix(a)?
-    Element.narrow<T>(factor_determinant(move m.data, m.rows))
+    only_matrix(a)?
+    check_square(a)?
+    Element.narrow<T>(factor_determinant(widened(a), a.shape()[0]))
 }
 
-/// Lower triangular L with a = L Lᵀ. Reads the lower triangle of `a` only.
+/// Lower triangular L with a = L Lᵀ, for one matrix or each matrix in a stack. Reads the lower triangle of `a` only.
 pub fn View.cholesky<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> fails { Error } {
-    let m = lower_triangle(a)?
-    let x = factor_cholesky(move m.data, m.rows) catch { e => fail refusal(e) }
+    let x = lower_triangles(a)?
+    if !x.is_empty() { factor_cholesky(mut x, a.shape()[a.rank() - 1]) catch { e => fail refusal(e) } }
     rounded(a.shape(), x)?
+}
+
+// For the graph, whose gradient rule knows one matrix only.
+priv fn cholesky_one<T: Element + Copy + std.Storable>(a: View<T>) -> Tensor<T> fails { Error } {
+    only_matrix(a)?
+    a.cholesky()?
 }
 
 /// Result of `least_squares`.
@@ -111,17 +203,22 @@ pub struct LeastSquares<T> {
 /// Singular values up to `tolerance` times the largest count as zero. The default is the
 /// precision of the element type times the longer side, as in NumPy.
 pub fn View.least_squares<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>, tolerance: Option<f64> = .None) -> LeastSquares<T> fails { Error } {
-    let m = dense_matrix(a)?
-    let rhs = right_side(b, m.rows)?
+    only_matrix(a)?
+    check_matrices(a)?
+    let m = stack_of(a)
+    if b.rank() > 2 { fail .Rank { expected: 2, actual: b.rank() } }
+    let _ = right_side(b, m.rows)?
+    let columns: u64 = if b.rank() == 1 { 1 } else { b.shape()[1] }
     let cut = tolerance ?? (Element.precision<T>() * std.num.max(m.rows, m.columns).to_f64())
     if !(cut >= 0.0) { fail .InvalidBounds }
-    let (x, rank, values) = factor_least_squares(move m.data, rhs.data, m.rows, m.columns, rhs.columns, cut) catch { e => fail refusal(e) }
+    let data = widened(a)
+    let (x, rank, values) = factor_least_squares(mut data, widened(b), m.rows, m.columns, columns, cut) catch { e => fail refusal(e) }
     let shape = b.shape().to_vec()
     shape[0] = m.columns
     LeastSquares { x: rounded(shape, x)?, rank, singular_values: rounded([values.len()], values)? }
 }
 
-/// Result of `qr`.
+/// Result of `qr`. A stack of matrices keeps its leading axes before these shapes.
 pub struct Qr<T> {
     /// Orthonormal columns, shape [m, k] with k the shorter side.
     pub q: Tensor<T>
@@ -129,14 +226,28 @@ pub struct Qr<T> {
     pub r: Tensor<T>
 }
 
-/// a = Q R. Signs are not normalized and can differ from other libraries.
+/// a = Q R, for one matrix or each matrix in a stack. Signs are not normalized and can differ from other libraries.
 pub fn View.qr<T: Element + Copy + std.Storable>(a: View<T>) -> Qr<T> fails { Error } {
-    let m = dense_matrix(a)?
-    let f = linalg.qr(m.data, m.rows, m.columns, false)
-    Qr { q: rounded([m.rows, f.k], f.q)?, r: rounded([f.k, m.columns], f.r)? }
+    check_matrices(a)?
+    let m = stack_of(a)
+    let few = std.num.min(m.rows, m.columns)
+    // The short way for one matrix. The loop takes up to a tenth longer on the smallest ones.
+    if a.rank() == 2 {
+        let f = linalg.qr(widened(a), m.rows, m.columns, false)
+        return Qr { q: rounded([m.rows, few], f.q)?, r: rounded([few, m.columns], f.r)? }
+    }
+    let q: Vec<f64> = []
+    let r: Vec<f64> = []
+    for i in 0..m.count {
+        let f = linalg.qr(one_matrix(a, i), m.rows, m.columns, false)
+        let linalg.Qr { q: left, r: right, .. } = f
+        keep_result(mut q, move left, m.count)
+        keep_result(mut r, move right, m.count)
+    }
+    Qr { q: m.result([m.rows, few], q)?, r: m.result([few, m.columns], r)? }
 }
 
-/// Result of `svd`.
+/// Result of `svd`. A stack of matrices keeps its leading axes before these shapes.
 pub struct Svd<T> {
     /// Left vectors as columns, shape [m, k] with k the shorter side.
     pub u: Tensor<T>
@@ -146,25 +257,46 @@ pub struct Svd<T> {
     pub vt: Tensor<T>
 }
 
-/// a = U diag(values) Vᵀ. Signs of paired vectors can differ from other libraries.
+/// a = U diag(values) Vᵀ, for one matrix or each matrix in a stack. Signs of paired vectors can differ from other libraries.
 pub fn View.svd<T: Element + Copy + std.Storable>(a: View<T>) -> Svd<T> fails { Error } {
-    let m = dense_matrix(a)?
-    let f = factor_svd(move m.data, m.rows, m.columns) catch { e => fail refusal(e) }
-    Svd { u: as_columns(f.u, f.few, m.rows)?, values: rounded([f.few], f.values)?, vt: rounded([f.few, m.columns], f.v)? }
+    check_matrices(a)?
+    let m = stack_of(a)
+    let few = std.num.min(m.rows, m.columns)
+    let u: Vec<f64> = []
+    let values: Vec<f64> = []
+    let vt: Vec<f64> = []
+    for i in 0..m.count {
+        let one = one_matrix(a, i)
+        let f = factor_svd(mut one, m.rows, m.columns) catch { e => fail refusal(e) }
+        let linalg.Svd { u: left, values: own, v: right, .. } = f
+        keep_columns(mut u, left, few, m.rows, m.count)
+        keep_result(mut values, move own, m.count)
+        keep_result(mut vt, move right, m.count)
+    }
+    Svd { u: m.result([m.rows, few], u)?, values: m.result([few], values)?, vt: m.result([few, m.columns], vt)? }
 }
 
-/// Result of `eigen_symmetric`.
+/// Result of `eigen_symmetric`. A stack of matrices keeps its leading axes before these shapes.
 pub struct Eigen<T> {
-    /// Smallest first.
+    /// Smallest first, shape [n].
     pub values: Tensor<T>
-    /// Column i belongs to value i. Columns are orthonormal.
+    /// Shape [n, n]. Column i belongs to value i. Columns are orthonormal.
     pub vectors: Tensor<T>
 }
 
-/// Eigenvalues and vectors of a symmetric matrix. Reads the lower triangle of `a` only,
+/// Eigenvalues and vectors of a symmetric matrix, or of each matrix in a stack. Reads the lower triangle of `a` only,
 /// so an asymmetric matrix is treated as if its lower triangle were mirrored.
 pub fn View.eigen_symmetric<T: Element + Copy + std.Storable>(a: View<T>) -> Eigen<T> fails { Error } {
-    let m = lower_triangle(a)?
-    let f = factor_eigen(move m.data, m.rows) catch { e => fail refusal(e) }
-    Eigen { values: rounded([m.rows], f.values)?, vectors: as_columns(f.rows, m.rows, m.rows)? }
+    let x = lower_triangles(a)?
+    let m = stack_of(a)
+    let n = m.rows
+    let values: Vec<f64> = []
+    let vectors: Vec<f64> = []
+    for i in 0..m.count {
+        let f = factor_eigen(x[i * n * n..(i + 1) * n * n], n) catch { e => fail refusal(e) }
+        let linalg.Eigh { values: own, rows } = f
+        keep_result(mut values, move own, m.count)
+        keep_columns(mut vectors, rows, n, n, m.count)
+    }
+    Eigen { values: m.result([n], values)?, vectors: rounded(a.shape(), vectors)? }
 }

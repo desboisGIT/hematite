@@ -238,7 +238,7 @@ priv fn join_solved(mut d: [f64], link: f64, mut z: [f64], n: u64, from: u64, mi
 
 // Values, smallest first, and vectors as rows. Reads the lower triangle of a.
 @overflow(wrap)
-priv fn factor_eigen(move a: Vec<f64>, n: u64) -> linalg.Eigh fails { linalg.Error } {
+priv fn factor_eigen(a: [f64], n: u64) -> linalg.Eigh fails { linalg.Error } {
     if n < EIGEN_FROM { return linalg.eigh(a, n)? }
     let x = linalg.transposed(a, n, n)
     if uneven(x, n, n, true) { return linalg.eigh(a, n)? }

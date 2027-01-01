@@ -272,18 +272,20 @@ priv fn join_around(mut d: [f64], e: [f64], mut u: [f64], mut v: [f64], n: u64, 
     for i in 0..size { d[from + i] = values[last[i]] * unit }
 }
 
-priv fn factor_svd(move a: Vec<f64>, m: u64, n: u64) -> linalg.Svd fails { linalg.Error } {
+// Overwrites a.
+priv fn factor_svd(mut a: [f64], m: u64, n: u64) -> linalg.Svd fails { linalg.Error } {
     if std.num.min(m, n) < SVD_FROM || uneven(a, m, n, false) { return linalg.svd(a, m, n)? }
     if m < n {
-        let f = tall_svd(linalg.transposed(a, m, n), n, m)?
+        let turned = linalg.transposed(a, m, n)
+        let f = tall_svd(mut turned, n, m)?
         let linalg.Svd { u, values, v, few } = f
         return linalg.Svd { u: v, values, v: u, few }
     }
-    tall_svd(move a, m, n)?
+    tall_svd(mut a, m, n)?
 }
 
 @overflow(wrap)
-priv fn tall_svd(move a: Vec<f64>, m: u64, n: u64) -> linalg.Svd fails { linalg.Error } {
+priv fn tall_svd(mut a: [f64], m: u64, n: u64) -> linalg.Svd fails { linalg.Error } {
     let scale = into_range(mut a)
     let d = Vec.filled(n, 0.0f64)
     let e = Vec.filled(n, 0.0f64)
@@ -312,12 +314,12 @@ priv fn tall_svd(move a: Vec<f64>, m: u64, n: u64) -> linalg.Svd fails { linalg.
 
 // The shortest x that minimizes |a x - b|, the rank and the singular values. Values up to `cut` times the largest count as zero.
 @overflow(wrap)
-priv fn factor_least_squares(move a: Vec<f64>, b: [f64], m: u64, n: u64, cols: u64, cut: f64) -> (Vec<f64>, u64, Vec<f64>) fails { linalg.Error } {
+priv fn factor_least_squares(mut a: [f64], b: [f64], m: u64, n: u64, cols: u64, cut: f64) -> (Vec<f64>, u64, Vec<f64>) fails { linalg.Error } {
     if std.num.min(m, n) < SVD_FROM {
         let linalg.Lstsq { x, rank, values, .. } = linalg.lstsq(a, b, m, n, cols, cut)?
         return (x, rank, values)
     }
-    let f = factor_svd(move a, m, n)?
+    let f = factor_svd(mut a, m, n)?
     let parts = linalg.matmul(f.u, b, f.few, m, cols)
     let rank: u64 = 0
     for i in 0..f.few {

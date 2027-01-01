@@ -915,7 +915,7 @@ Each addition rounds to the element type. In higher derivatives, contributions f
 reach a shared node in a different order than before, so rounding can differ. Near the largest finite
 number, one order can overflow to infinity where another does not.
 
-`solve(a, b)` and `cholesky(a)` accept the same shapes as the array methods and return the same errors, including
+`solve(a, b)` and `cholesky(a)` accept one matrix, not a stack, and return the same errors as the array methods, including
 `NotFinite`, `Singular` and `NotPositiveDefinite`. Neither gradient forms an inverse.
 
 ```blood
@@ -1141,7 +1141,7 @@ These need no BLAS provider and fail only with `hematite.Error`.
 
 | Operation | Result |
 |---|---|
-| `a.solve(b)?` | x with a x = b, for a square matrix. `b` is a vector or a matrix of columns, and the result has its shape. |
+| `a.solve(b)?` | x with a x = b, for a square matrix. `b` is a vector or a matrix of columns, and the result has its shape. Both can be [stacks](#stacks-of-matrices). |
 | `a.least_squares(b, tolerance)?` | `x` minimizing the error of a x = b, with the `rank` and `singular_values` of `a`. When many answers fit, `x` is the shortest. |
 | `a.inverse()?`, `a.determinant()?` | For square matrices. Prefer `solve` to multiplying by an inverse. |
 | `a.qr()?` | `q` with orthonormal columns and upper triangular `r`. |
@@ -1158,12 +1158,32 @@ infinity included, affects them.
 large error, so look at the singular values when that matters.
 Empty matrices are valid.
 
+### Stacks of matrices
+
+`solve`, `inverse`, `qr`, `svd`, `eigen_symmetric` and `cholesky` also take many matrices in one call. The last two axes are the matrix, and any number of
+leading axes may come before them. The results keep these axes: for shape `[1000, 3, 3]`, `svd` gives `values` of shape `[1000, 3]`. Each result has the same
+bits as a call with that matrix alone. For small matrices, one call takes less time than a loop.
+
+```text
+let x = a.solve(b)?    // a: [1000, 3, 3], b: [1000, 3, 2], x: [1000, 3, 2]
+```
+
+- **Right sides.** The rules of `solve` are those of NumPy 2. A `b` with one axis is one vector for every matrix. Any other `b` holds matrices of columns. So
+  for one vector per matrix, give `b` the shape `[1000, 3, 1]`. The shape `[1000, 3]` is one matrix with 1000 rows, and gives `RightSide` here.
+- **Broadcasting.** In `solve`, the leading axes of `a` and `b` broadcast. Each matrix of `a` is factored once, however many right sides it has.
+- **Errors.** One unsuitable matrix makes the whole call fail, with the error it gives alone. Nothing says which matrix it was. NumPy does the same.
+- **Empty stacks.** A leading axis of size 0 gives an empty result of the right shape. NaN and infinity are still refused in `solve` when one
+  input has values, but no matrix is called singular, because none is solved.
+- **Memory.** `cholesky`, `eigen_symmetric`, and `solve` and `inverse` below 16 rows copy the whole stack to f64 first.
+
+`determinant`, `least_squares`, and `solve` and `cholesky` of a [graph](#gradients) take one matrix only and refuse a stack with `Rank`.
+
 In `svd`, `eigen_symmetric` and `least_squares`, all values are right to about the precision of the largest one. When some rows or columns are more than a
 thousand times smaller than others, `svd` and `eigen_symmetric` use a slower method that can keep more digits of small values.
 
 `qr` and small matrices use [blood-numerics](https://github.com/gamenerds/blood-numerics) v0.3.2, which Hematite installs for you. Larger matrices use
 Hematite's own code. The last digits and the signs of vectors can differ between the two, and from one version of Hematite to the next.
-[Measurements](../benchmarks/README.md#equations-and-factorizations-against-numpy) compare the time with NumPy.
+[Measurements](../benchmarks/README.md#equations-and-factorizations-against-numpy) compare the time with NumPy, also for [stacks](../benchmarks/README.md#stacks-of-matrices).
 A project that also uses its `linalg` package directly must pick the same version.
 
 ## Recoverable errors

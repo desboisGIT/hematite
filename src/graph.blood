@@ -241,14 +241,14 @@ pub fn Graph.conv2d<T: Element + Copy + std.Storable>(mut g: Graph<T>, x: Node, 
 
 /// Solve a x = b for a square matrix, as `View.solve`. `b` is one vector or a matrix of columns.
 pub fn Graph.solve<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node, b: Node) -> Node fails { Error } {
-    let y = g.value(a)?.solve(g.value(b)?)?
+    let y = solve_one(g.value(a)?, g.value(b)?)?
     record(mut g, y, .Solve { a, b })
 }
 
 /// Lower triangular L with a = L Lᵀ, as `View.cholesky`. Only the lower triangle of `a` is read, so the gradient
 /// is zero above the diagonal, and an element below it counts for both of its mirrored places.
 pub fn Graph.cholesky<T: Element + Copy + std.Storable>(mut g: Graph<T>, a: Node) -> Node fails { Error } {
-    let y = g.value(a)?.cholesky()?
+    let y = cholesky_one(g.value(a)?)?
     record(mut g, y, .Cholesky { a })
 }
 

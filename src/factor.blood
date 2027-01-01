@@ -512,35 +512,220 @@ priv fn stretch(mut x: [f64], k: i64) {
 priv const LU_FROM: u64 = 16
 priv const CHOLESKY_FROM: u64 = 20
 
-priv fn factor_solve(move a: Vec<f64>, move b: Vec<f64>, n: u64, cols: u64) -> Vec<f64> fails { linalg.Error } {
-    if n < LU_FROM { return linalg.solve(a, b, n, cols)? }
-    let k = into_range(mut a)
-    let x = Lu.new(move a, n).solve(move b, cols)?
-    stretch(mut x, -k)
+// The next functions work in place with the steps of blood-numerics, so that a stack of small matrices needs no memory for each one.
+// Both must give the same bits, and a test compares them.
+
+// L below the diagonal and U on and above it. True when a pivot is zero.
+@overflow(wrap)
+priv fn eliminate_small(mut x: [f64], n: u64, mut swaps: [u64]) -> bool {
+    let singular = false
+    for j in 0..n {
+        let best = j
+        for i in j + 1..n { if x[i * n + j].abs() > x[best * n + j].abs() { best = i } }
+        swaps[j] = best
+        swap_runs(mut x, j * n, best * n, n)
+        let pivot = x[j * n + j]
+        if pivot == 0.0 {
+            singular = true
+            continue
+        }
+        let by = 1.0 / pivot
+        for i in j + 1..n {
+            let l = if by.is_infinite() { x[i * n + j] / pivot } else { x[i * n + j] * by }
+            x[i * n + j] = l
+            if l != 0.0 { linalg.add_run(mut x, -l, j * n + j + 1, i * n + j + 1, n - j - 1) }
+        }
+    }
+    singular
+}
+
+// U x = b in place.
+@overflow(wrap)
+priv fn solve_upper_small(lu: [f64], n: u64, mut b: [f64], cols: u64) {
+    for step in 0..n {
+        let i = n - 1 - step
+        for s in 0..step {
+            let k = n - 1 - s
+            let by = lu[i * n + k]
+            if by != 0.0 { linalg.add_run(mut b, -by, k * cols, i * cols, cols) }
+        }
+        linalg.scale_run(mut b, 1.0 / lu[i * n + i], i * cols, cols)
+    }
+}
+
+@overflow(wrap)
+priv fn solve_small(lu: [f64], n: u64, swaps: [u64], mut b: [f64], cols: u64) {
+    for i in 0..n { swap_runs(mut b, i * cols, swaps[i] * cols, cols) }
+    for i in 1..n {
+        for k in 0..i {
+            let by = lu[i * n + k]
+            if by != 0.0 { linalg.add_run(mut b, -by, k * cols, i * cols, cols) }
+        }
+    }
+    solve_upper_small(lu, n, mut b, cols)
+}
+
+// `y` starts with zeros and gets the inverse.
+@overflow(wrap)
+priv fn invert_small(lu: [f64], n: u64, swaps: [u64], mut y: [f64]) {
+    for i in 0..n {
+        y[i * n + i] = 1.0
+        for k in 0..i {
+            let by = lu[i * n + k]
+            if by != 0.0 { linalg.add_run(mut y, -by, k * n, i * n, k + 1) }
+        }
+    }
+    solve_upper_small(lu, n, mut y, n)
+    // Undo the exchanges on the columns, the last one first.
+    for i in 0..n {
+        for back in 0..n {
+            let k = n - 1 - back
+            y.swap(i * n + k, i * n + swaps[k])
+        }
+    }
+}
+
+// Solve for right sides of n rows and `cols` columns, one after another in x. Right side i belongs to matrix `owners[i]` of a.
+// x gets the results.
+priv fn solve_stack(mut a: Vec<f64>, n: u64, mut x: Vec<f64>, cols: u64, owners: [u64]) fails { linalg.Error } {
+    let size = n * n
+    let count = a.len() / size
+    let wide = n * cols
+    let scales = Vec.with_capacity<i64>(count)
+    let swaps = Vec.filled(count * n, 0u64)
+    for i in 0..count {
+        let part = a.slice_mut(i * size, (i + 1) * size)
+        scales.push(into_range(mut part))
+        if eliminate_small(mut part, n, mut swaps[i * n..(i + 1) * n]) { fail .Singular }
+    }
+    for i in 0..owners.len() {
+        let k = owners[i]
+        let part = x.slice_mut(i * wide, (i + 1) * wide)
+        solve_small(a[k * size..(k + 1) * size], n, swaps[k * n..(k + 1) * n], mut part, cols)
+        stretch(mut part, -scales[k])
+    }
+}
+
+// The same from LU_FROM rows on. `matrix(k)` gives one of the `count` matrices. They stay in memory only when some have several right sides.
+priv fn solve_large_stack(count: u64, matrix: u64 -> Vec<f64>, n: u64, mut x: Vec<f64>, cols: u64, owners: [u64]) fails { linalg.Error } {
+    if owners.len() == count {
+        for i in 0..count { solve_part(scaled_lu(matrix(i), n)?, mut x, i, cols)? }
+        return
+    }
+    let factors = Vec.with_capacity<ScaledLu>(count)
+    for k in 0..count { factors.push(scaled_lu(matrix(k), n)?) }
+    for i in 0..owners.len() { solve_part(factors[owners[i]], mut x, i, cols)? }
+}
+
+// The factors of a matrix divided by 2^scale.
+priv struct ScaledLu {
+    f: Lu
+    scale: i64
+}
+
+priv fn scaled_lu(move a: Vec<f64>, n: u64) -> ScaledLu fails { linalg.Error } {
+    let scale = into_range(mut a)
+    let f = Lu.new(move a, n)
+    if f.singular { fail .Singular }
+    ScaledLu { f, scale }
+}
+
+priv fn solve_part(a: ScaledLu, mut x: Vec<f64>, i: u64, cols: u64) fails { linalg.Error } {
+    let wide = a.f.n * cols
+    // The only right side moves.
+    let alone = x.len() == wide
+    let y = a.f.solve(if alone { std.mem.take(mut x) } else { x[i * wide..(i + 1) * wide].to_vec() }, cols)?
+    stretch(mut y, -a.scale)
+    if alone { x = y } else { let _ = std.slice.copy_from(mut x[i * wide..(i + 1) * wide], y) }
+}
+
+// The inverses of the n by n matrices in a, for n below LU_FROM.
+priv fn invert_stack(mut a: Vec<f64>, n: u64) -> Vec<f64> fails { linalg.Error } {
+    let size = n * n
+    let out = Vec.filled(a.len(), 0.0f64)
+    let swaps = Vec.filled(n, 0u64)
+    for i in 0..a.len() / size {
+        let part = a.slice_mut(i * size, (i + 1) * size)
+        let y = out.slice_mut(i * size, (i + 1) * size)
+        let k = into_range(mut part)
+        if eliminate_small(mut part, n, mut swaps) { fail .Singular }
+        invert_small(part, n, swaps, mut y)
+        stretch(mut y, -k)
+    }
+    out
+}
+
+priv fn invert_large(move a: Vec<f64>, n: u64) -> Vec<f64> fails { linalg.Error } {
+    let parts = scaled_lu(move a, n)?
+    let x = parts.f.inverse()?
+    stretch(mut x, -parts.scale)
     x
 }
 
-priv fn factor_inverse(move a: Vec<f64>, n: u64) -> Vec<f64> fails { linalg.Error } {
-    if n < LU_FROM { return linalg.inv(a, n)? }
-    let k = into_range(mut a)
-    let x = Lu.new(move a, n).inverse()?
-    stretch(mut x, -k)
-    x
+// Append one of `count` results of the same size. The only one moves.
+priv fn keep_result(mut out: Vec<f64>, move part: Vec<f64>, count: u64) {
+    if count == 1 {
+        out = part
+        return
+    }
+    if out.is_empty() { out.reserve(count * part.len()) }
+    out.append_copy(part)
 }
 
-// Zero exactly when `factor_solve` calls the matrix singular, unless the product underflows.
+// Zero exactly when `solve` calls the matrix singular, unless the product underflows.
 priv fn factor_determinant(move a: Vec<f64>, n: u64) -> f64 {
     if n < LU_FROM { return linalg.det(a, n) }
     Lu.new(move a, n).determinant()
 }
 
-// Reads the lower triangle of a.
+// L of each n by n matrix in a, in place. The matrices have zeros above the diagonal.
 @overflow(wrap)
-priv fn factor_cholesky(move a: Vec<f64>, n: u64) -> Vec<f64> fails { linalg.Error } {
-    if n < CHOLESKY_FROM { return linalg.cholesky(a, n)? }
-    let x = linalg.transposed(a, n, n)
+priv fn factor_cholesky(mut a: Vec<f64>, n: u64) fails { linalg.Error } {
+    let size = n * n
+    let count = a.len() / size
+    if n < CHOLESKY_FROM {
+        for at in 0..count { cholesky_small(mut a[at * size..(at + 1) * size], n)? }
+        return
+    }
+    let turned = Vec.filled(size, 0.0f64)
     let w = new_panels()
-    cholesky_upper(mut x, n, 0, n, mut w)?
-    for i in 1..n { std.slice.fill(mut x[i * n..i * n + i], 0.0) }
-    linalg.transposed(x, n, n)
+    for at in 0..count {
+        let x = a.slice_mut(at * size, (at + 1) * size)
+        turn_lower(x, n, mut turned, true)
+        cholesky_upper(mut turned, n, 0, n, mut w)?
+        turn_lower(turned, n, mut x, false)
+    }
+}
+
+@overflow(wrap)
+priv fn cholesky_small(mut x: [f64], n: u64) fails { linalg.Error } {
+    for i in 0..n {
+        for j in 0..i + 1 {
+            let sum = x[i * n + j] - linalg.dot_run(x, i * n, x, j * n, j)
+            if i == j {
+                if !(sum > 0.0) { fail .NotPositiveDefinite }
+                x[i * n + i] = sum.sqrt()
+            } else {
+                x[i * n + j] = sum / x[j * n + j]
+            }
+        }
+    }
+}
+
+// Copy the lower triangle of x to the upper one of `out`, or with `lower` false the other way. In tiles, so that neither side leaves the cache.
+@overflow(wrap)
+priv fn turn_lower(x: [f64], n: u64, mut out: [f64], lower: bool) {
+    let top: u64 = 0
+    while top < n {
+        let left: u64 = 0
+        while left <= top {
+            for i in top..std.num.min(top + 16, n) {
+                for j in left..std.num.min(left + 16, i + 1) {
+                    if lower { out[j * n + i] = x[i * n + j] } else { out[i * n + j] = x[j * n + i] }
+                }
+            }
+            left += 16
+        }
+        top += 16
+    }
 }
