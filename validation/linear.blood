@@ -55,6 +55,8 @@ pub fn main() fails { std.sys.IoError, hematite.Error } {
             let e = a.view().eigen_symmetric()?
             put(mut out, e.values)?
             put(mut out, e.vectors)?
+            put(mut out, a.view().inverse()?)?
+            put(mut out, hematite.Tensor.scalar<f64>(a.view().determinant()?))?
         }
         std.sys.Stdio.write_out(out)?
     }

@@ -1143,7 +1143,7 @@ These need no BLAS provider and fail only with `hematite.Error`.
 |---|---|
 | `a.solve(b)?` | x with a x = b, for a square matrix. `b` is a vector or a matrix of columns, and the result has its shape. Both can be [stacks](#stacks-of-matrices). |
 | `a.least_squares(b, tolerance)?` | `x` minimizing the error of a x = b, with the `rank` and `singular_values` of `a`. When many answers fit, `x` is the shortest. |
-| `a.inverse()?`, `a.determinant()?` | For square matrices. Prefer `solve` to multiplying by an inverse. |
+| `a.inverse()?`, `a.determinant()?` | For square matrices. Prefer `solve` to multiplying by an inverse. A determinant overflows or underflows only when the result itself is out of range. |
 | `a.qr()?` | `q` with orthonormal columns and upper triangular `r`. |
 | `a.svd()?` | `u`, `values` from largest to smallest, and `vt`, so that a = u · diag(values) · vt. |
 | `a.eigen_symmetric()?` | `values` from smallest to largest and `vectors` as columns. |
@@ -1154,7 +1154,7 @@ Signs of vectors are not normalized and can differ from NumPy. Work happens in f
 and f32 results are rounded once. Input with NaN or infinity is refused.
 `cholesky` and `eigen_symmetric` read the lower triangle only, so nothing above the diagonal, NaN and
 infinity included, affects them.
-`Singular` means an exact zero pivot. A nearly singular matrix returns a result with a
+`Singular` means an exact zero pivot. Very large and very small matrices are scaled inside where that helps, and this never makes a pivot zero. A nearly singular matrix returns a result with a
 large error, so look at the singular values when that matters.
 Empty matrices are valid.
 

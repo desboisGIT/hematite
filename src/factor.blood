@@ -414,10 +414,33 @@ priv fn invert_lower(mut y: [f64], t: [f64], n: u64, from: u64, to: u64, mut w: 
     invert_lower(mut y, t, n, mid, to, mut w)
 }
 
-priv fn Lu.determinant(f: Lu) -> f64 {
+// The product of the pivots, with a minus for each exchange. Powers of two are kept apart, so that only the result can leave the range of f64.
+@overflow(wrap)
+priv fn pivot_product(lu: [f64], n: u64, swaps: [u64]) -> f64 {
     let out = 1.0f64
-    for i in 0..f.n { out *= if f.swaps[i] != i { -f.lu[i * f.n + i] } else { f.lu[i * f.n + i] } }
-    out
+    let power: i64 = 0
+    for i in 0..n {
+        let pivot = lu[i * n + i]
+        out = without_power(out * without_power(if swaps[i] != i { -pivot } else { pivot }, mut power), mut power)
+    }
+    if out == 0.0 || power == 0 { return out }
+    let one = [out]
+    stretch(mut one, power)
+    one[0]
+}
+
+// x without 2^600 or 2^-600 when it is far from 1. `power` counts what was taken out.
+@inline(always) @overflow(wrap)
+priv fn without_power(x: f64, mut power: i64) -> f64 {
+    if x.abs() > 1.0e150 {
+        power += 600
+        return x * 2.409919865102884e-181
+    }
+    if x.abs() < 1.0e-150 {
+        power -= 600
+        return x * 4.149515568880993e+180
+    }
+    x
 }
 
 // U with a = Uᵀ U, from the upper triangle of x and into it. What is below the diagonal afterwards has no meaning.
@@ -448,14 +471,48 @@ priv fn cholesky_upper(mut x: [f64], n: u64, from: u64, to: u64, mut w: Panels) 
     cholesky_upper(mut x, n, mid, to, mut w)?
 }
 
-// Scale so that the largest size is near 1, when it is far from it. The matrix given is the new one times 2^k.
-priv fn into_range(mut x: [f64]) -> i64 {
+priv fn top_size(x: [f64]) -> f64 {
     let top = 0.0f64
     for v in x { top = std.f64.max(top, v.abs()) }
+    top
+}
+
+// Scale so that the largest size is near 1, when it is far from it. The matrix given is the new one times 2^k.
+priv fn into_range(mut x: [f64]) -> i64 {
+    let top = top_size(x)
     if top == 0.0 || !top.is_finite() || (top > 1.0e-10 && top < 1.0e10) { return 0 }
     let k = top.log2().floor().to_i64()
     stretch(mut x, -k)
     k
+}
+
+// The same for the matrix of equations, whose values are never multiplied with each other. It needs this only near the ends of f64:
+// very small values lose digits, and sums of very large ones overflow.
+priv fn with_room(mut x: [f64]) -> i64 {
+    let top = top_size(x)
+    if top > 1.0e-10 { less_large(mut x, top) } else { into_range(mut x) }
+}
+
+// The same for the right sides, after the matrix was divided by 2^scale. The answer is the new one times 2^k.
+// Small right sides grow by as much as the matrix did, because more could make the answer overflow before it is scaled back.
+priv fn side_with_room(mut b: [f64], scale: i64) -> i64 {
+    let top = top_size(b)
+    if scale < 0 && top.log2() - scale.to_f64() < 960.0 {
+        stretch(mut b, -scale)
+        return 0
+    }
+    less_large(mut b, top) - scale
+}
+
+// From here on, sums could overflow.
+priv const LARGE: f64 = 1.0e289
+
+// Divide by 2^64 when sums could overflow. Not when some values are very small, because a pivot could become zero or its inverse infinite.
+priv fn less_large(mut x: [f64], top: f64) -> i64 {
+    if top < LARGE { return 0 }
+    for v in x { if v != 0.0 && v.abs() < 1.0e-150 { return 0 } }
+    stretch(mut x, -64)
+    64
 }
 
 // Whether some rows or columns are much smaller than others, in an m by n matrix or a symmetric one given by its upper triangle.
@@ -500,11 +557,12 @@ priv fn far_apart(sizes: [f64]) -> bool {
     low < 1.0e-3 * top
 }
 
-// x 2^k in two steps, because 2^k alone can be out of range.
+// x 2^k. Where 2^k alone is out of range, the rest comes second, so that a result is rounded once.
 priv fn stretch(mut x: [f64], k: i64) {
     if k == 0 { return }
-    let p = std.f64.pow(2.0, (k / 2).to_f64())
-    let q = std.f64.pow(2.0, (k - k / 2).to_f64())
+    let first = std.num.max(-1022i64, std.num.min(k, 1023))
+    let p = std.f64.pow(2.0, first.to_f64())
+    let q = std.f64.pow(2.0, (k - first).to_f64())
     for i in 0..x.len() { x[i] = x[i] * p * q }
 }
 
@@ -549,7 +607,12 @@ priv fn solve_upper_small(lu: [f64], n: u64, mut b: [f64], cols: u64) {
             let by = lu[i * n + k]
             if by != 0.0 { linalg.add_run(mut b, -by, k * cols, i * cols, cols) }
         }
-        linalg.scale_run(mut b, 1.0 / lu[i * n + i], i * cols, cols)
+        let by = 1.0 / lu[i * n + i]
+        if by.is_infinite() {
+            for c in 0..cols { b[i * cols + c] /= lu[i * n + i] }
+        } else {
+            linalg.scale_run(mut b, by, i * cols, cols)
+        }
     }
 }
 
@@ -595,14 +658,17 @@ priv fn solve_stack(mut a: Vec<f64>, n: u64, mut x: Vec<f64>, cols: u64, owners:
     let swaps = Vec.filled(count * n, 0u64)
     for i in 0..count {
         let part = a.slice_mut(i * size, (i + 1) * size)
-        scales.push(into_range(mut part))
+        scales.push(with_room(mut part))
         if eliminate_small(mut part, n, mut swaps[i * n..(i + 1) * n]) { fail .Singular }
     }
+    // One look at all right sides, because one for each takes a tenth of the time with three rows.
+    let large = top_size(x) >= LARGE
     for i in 0..owners.len() {
         let k = owners[i]
         let part = x.slice_mut(i * wide, (i + 1) * wide)
+        let power = if large || scales[k] < 0 { side_with_room(mut part, scales[k]) } else { -scales[k] }
         solve_small(a[k * size..(k + 1) * size], n, swaps[k * n..(k + 1) * n], mut part, cols)
-        stretch(mut part, -scales[k])
+        stretch(mut part, power)
     }
 }
 
@@ -624,7 +690,7 @@ priv struct ScaledLu {
 }
 
 priv fn scaled_lu(move a: Vec<f64>, n: u64) -> ScaledLu fails { linalg.Error } {
-    let scale = into_range(mut a)
+    let scale = with_room(mut a)
     let f = Lu.new(move a, n)
     if f.singular { fail .Singular }
     ScaledLu { f, scale }
@@ -634,8 +700,10 @@ priv fn solve_part(a: ScaledLu, mut x: Vec<f64>, i: u64, cols: u64) fails { lina
     let wide = a.f.n * cols
     // The only right side moves.
     let alone = x.len() == wide
-    let y = a.f.solve(if alone { std.mem.take(mut x) } else { x[i * wide..(i + 1) * wide].to_vec() }, cols)?
-    stretch(mut y, -a.scale)
+    let b = if alone { std.mem.take(mut x) } else { x[i * wide..(i + 1) * wide].to_vec() }
+    let power = side_with_room(mut b, a.scale)
+    let y = a.f.solve(b, cols)?
+    stretch(mut y, power)
     if alone { x = y } else { let _ = std.slice.copy_from(mut x[i * wide..(i + 1) * wide], y) }
 }
 
@@ -647,7 +715,7 @@ priv fn invert_stack(mut a: Vec<f64>, n: u64) -> Vec<f64> fails { linalg.Error }
     for i in 0..a.len() / size {
         let part = a.slice_mut(i * size, (i + 1) * size)
         let y = out.slice_mut(i * size, (i + 1) * size)
-        let k = into_range(mut part)
+        let k = with_room(mut part)
         if eliminate_small(mut part, n, mut swaps) { fail .Singular }
         invert_small(part, n, swaps, mut y)
         stretch(mut y, -k)
@@ -672,10 +740,15 @@ priv fn keep_result(mut out: Vec<f64>, move part: Vec<f64>, count: u64) {
     out.append_copy(part)
 }
 
-// Zero exactly when `solve` calls the matrix singular, unless the product underflows.
+// Zero exactly when `solve` calls the matrix singular, unless the result underflows.
 priv fn factor_determinant(move a: Vec<f64>, n: u64) -> f64 {
-    if n < LU_FROM { return linalg.det(a, n) }
-    Lu.new(move a, n).determinant()
+    if n < LU_FROM {
+        let swaps = Vec.filled(n, 0u64)
+        let _ = eliminate_small(mut a, n, mut swaps)
+        return pivot_product(a, n, swaps)
+    }
+    let f = Lu.new(move a, n)
+    pivot_product(f.lu, n, f.swaps)
 }
 
 // L of each n by n matrix in a, in place. The matrices have zeros above the diagonal.

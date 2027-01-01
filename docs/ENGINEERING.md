@@ -3142,6 +3142,54 @@ other. It now says so and stops. The speed of 0.0.30 against 0.0.28 is not measu
 
 v0.2.0 does not compile on 0.0.30 either, so `validation/migration.py` now compares with its recorded output, in `validation/v0.2.0-output.json`.
 
+## 2027-01-01 · Equations near the limits of f64
+
+An independent review found three failures. NumPy gives finite and correct answers for each.
+
+- **`solve` gave infinity.** The matrix 2^100 was scaled to 1, and the right side 2^1023 was not. The answer overflowed before it was scaled back.
+- **`solve` and `inverse` said `Singular`** for a diagonal with 2^600 and 2^-600. Scaling turned the small pivot into zero.
+- **`least_squares` gave infinity.** The product with the left vectors overflowed before the division by the singular values.
+
+We looked for the same pattern elsewhere. `determinant` had it: 2^600 · 2^600 · 2^-600 · 2^-600 gave infinity. `solve` below 16 rows also multiplied by the inverse of a pivot,
+which is infinite below 2^-1024. `cholesky`, `svd`, `eigen_symmetric` and `qr` passed the checks below at every scale.
+
+### Decisions
+
+- **A matrix of equations is scaled only near the limits.** Elimination never multiplies two values of the matrix with each other, so most matrices need no scaling.
+  This alone fixes the first two failures, and it is simpler than a second try without scaling. Matrices below 1e-10 still grow to a size near 1, which loses nothing.
+- **From 1e289 on, a matrix or right side is divided by 2^64**, so that sums do not overflow. This is skipped when a value is below 1e-150. Then the call does what NumPy does.
+- **A small right side grows by the same power as its matrix.** The answer then needs no scaling back.
+- **Scaling back happens once, by the combined power.** The old code used two steps, which could round a subnormal result twice.
+- **`determinant` keeps powers of two apart.** It overflows or underflows only when the result does. Below 16 rows it now uses the elimination of this package.
+- `svd` and `eigen_symmetric` keep their own scaling, because they do multiply values of the matrix with each other.
+
+### What did not work
+
+- We first scaled each right side to a size near 1. With a small pivot, the answer then overflowed before it was scaled back. Dividing a matrix with a small pivot had the same problem.
+- A look at each right side made stacks of 3 × 3 systems 8% slower, by 8 ns for each. One look at all of them costs nothing we could measure.
+
+### Tests
+
+- `src/range_tests.blood` has exact answers for each failure around every change of method. All six of its tests failed before the change. In f32 the three failures do not occur,
+  because the work is in f64. Tests at the ends of f32 keep it so.
+- `validation/linear.py` checks 3,020 answers at scales from 2^-1000 to 2^1000, with a power for each column in `solve`, `inverse` and `determinant`. The exact scaling is known, and
+  NumPy must agree where it is finite. The largest error is 2 units, with a limit of 10. The file takes about 4 seconds. It also refuses NaN now, which it did not see before.
+- 144 inputs for `solve`, `inverse`, `cholesky`, `eigen_symmetric` and `svd` and 80 for `least_squares` and `determinant`, at scales from 2^-300 to 2^300, gave the same bytes as before.
+- We planted nine faults. One passed: a very small right side that did not grow with its matrix. It has a test now, and all are caught.
+
+### Times
+
+On an Apple M4, medians of three runs, old and new program in turn. Stacks of `solve` and `inverse` took between 0.97 and 1.02 times the time of before. Single calls from 4 to 512 rows took
+between 0.96 and 1.05 times. In the other program, single calls of `solve` with 3 and 4 rows took 5% longer in f32, and up to 9% less time in f64. The code for both types is the same, so we take
+this for the placement of code in the program. In a changed copy of the benchmark, `determinant` took between 0.85 and 1.03 times the time of before, and `least_squares`
+between 1.00 and 1.04 times, from 4 to 256 rows.
+
+### Coverage of the review, and known limits
+
+The review compared gradients with 3,000 cases at 100 digits, 640 layer cases, 3,496 single matrices, 61,560 points of six functions and 4,158 powers. It did not cover stacks, PyTorch or speed.
+Two of its findings stay as they are, because the direct formula in NumPy does the same. The gradient of `atan` at 2^512 is 0 when its weight is near 2^1023, where the exact value is 0.5.
+`batch_norm_saved` gives infinity when a value minus its mean is out of range, even if the result after the division would fit.
+
 ## 2027-01-01 · The speed record compares with v0.5.2
 
 `make benchmark` runs on `main` only, so the pull request for Blood 0.0.30 did not show that it failed: it rebuilt v0.3.0, which newer Blood refuses.
