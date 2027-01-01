@@ -3355,3 +3355,292 @@ All results keep their bits. Each sum adds its products in the same order and is
 - We planted 14 faults. One changes no result. Three passed at first: two limits of `hypot`, and a vector with more than 256 products. Two new checks catch them, and the other ten were caught at once.
 
 Not checked: Linux, Intel and AMD processors, several threads, and the programs in f32.
+
+## Short real Fourier transforms (#191)
+
+On 128 rows of 64 to 1024 values, `blood profile --release --sample --lines` put 40% of samples in
+`four_pass`, including its loads and stores. Four rows already ran together. Now each bin holds
+both parts of those four values. One index reaches both parts. The first two radix-four passes
+have fixed strides. The inverse multiplies by the exact reciprocal of a power of two.
+The general code handles leftover rows and takes over at the first group with a nonfinite sum.
+
+Removing the input slices in `four_pass` took f64 forward time at 1024 from 184 to 199 µs.
+Keeping a table of four copies of each root took 149 µs against 134 with roots read as needed.
+Combining the last four and two into one pass took 138 µs. I dropped all three.
+The new path still packs and unpacks rows and handles the real split separately.
+In a second profile the split took 31% of samples and the radix-four passes took 41%.
+Lengths 64, 256 and 1024 need an extra radix-two pass. Other lengths with odd factors
+keep the general code. It can take a full complex transform for odd lengths.
+
+### Time for 128 rows
+
+Microseconds on an Apple M4 with one thread, Blood 0.0.30 and NumPy 2.6.0.
+[Program](../benchmarks/fourier.blood) and [NumPy comparison](../benchmarks/fourier.py).
+Median of three runs of 15 samples each. The two Blood builds took turns.
+Each call includes the plan and the result arrays.
+
+| Type | Length | rfft before | After | NumPy | irfft before | After | NumPy |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| f32 | 64 | 10.9 | 7.5 | 12.7 | 11.2 | 7.8 | 9.6 |
+| f32 | 128 | 20.9 | 15.7 | 19.6 | 20.2 | 15.1 | 17.4 |
+| f32 | 256 | 44.5 | 33.1 | 35.7 | 42.9 | 31.3 | 32.2 |
+| f32 | 512 | 84.2 | 64.3 | 77.7 | 81.3 | 62.0 | 64.7 |
+| f32 | 1024 | 184.5 | 138.1 | 168.0 | 179.7 | 136.1 | 126.8 |
+| f32 | 255 | 101.3 | 101.0 | 58.1 | 104.4 | 104.3 | 43.2 |
+| f32 | 1000 | 211.7 | 215.4 | 180.7 | 207.1 | 210.9 | 131.0 |
+| f32 | 1009 | 1803.9 | 1879.0 | 1334.4 | 1824.6 | 1872.4 | 763.6 |
+| f64 | 64 | 12.0 | 8.2 | 10.0 | 11.4 | 8.3 | 12.9 |
+| f64 | 128 | 20.9 | 15.0 | 15.6 | 19.8 | 14.9 | 23.2 |
+| f64 | 256 | 44.5 | 31.8 | 28.1 | 42.3 | 30.9 | 43.6 |
+| f64 | 512 | 83.7 | 62.6 | 63.5 | 79.8 | 61.8 | 90.0 |
+| f64 | 1024 | 183.6 | 134.7 | 138.1 | 177.8 | 137.1 | 211.8 |
+| f64 | 255 | 100.1 | 101.3 | 50.6 | 104.1 | 104.0 | 65.8 |
+| f64 | 1000 | 210.8 | 210.6 | 151.4 | 205.1 | 204.4 | 212.3 |
+| f64 | 1009 | 1809.0 | 1808.4 | 1310.6 | 1825.8 | 1835.7 | 1386.9 |
+
+Of the 20 power-of-two cases, two still took longer than NumPy.
+They were f64 `rfft` at 256 and f32 `irfft` at 1024. The other lengths in the table
+were also slower than NumPy except for f64 `irfft` at 1000.
+I did not time every length, stepped inputs, other processors or the full spectrogram.
+
+The largest slowdowns in the first run were f32 `fft` and `ifft` down 1024 × 1024 columns,
+37% and 23%. Neither calls the new code. I repeated the column and single 1048576-value
+cases separately, with four alternating pairs. The column times were 4009 to 4142 µs
+and 3988 to 4075 µs. No case in that repeat was over 3.4% slower.
+
+### Accuracy
+
+The old and new programs wrote identical bytes for 288 arrays. They covered both axes,
+both types and 36 lengths from 1 to 2048, including 2, odd lengths and primes.
+Half the arrays included NaN and infinities. Empty axes still give `EmptyInput`.
+For one finite line per case I checked up to 33 evenly spaced outputs against 200-bit sums.
+Errors are in units of the input norm times 2^-53 or 2^-24. For the inverse I used
+the whole mirrored spectrum and divided the norm by the length.
+
+| Type | rfft before | After | irfft before | After |
+|---|---:|---:|---:|---:|
+| f32 | 2.11 | 2.11 | 2.89 | 2.89 |
+| f64 | 8.15 | 8.15 | 11.39 | 11.39 |
+
+The generated test compares each row with a separate transform, bit for bit.
+It includes negative steps, offsets, tails and independent inverse inputs.
+It caught a wrong root, a wrong inverse scale and a read from column zero in every block.
+
+## Fourier transforms with mixed factors
+
+On 128 rows at lengths 255, 1000 and 1009, `blood profile --release --sample --lines`
+attributed 44.5% of samples to four-lane operations. Loads in `prime_group` alone took 9.8%.
+Each packed bin now holds both parts of four lines for passes of 2, 3, 4 and 5.
+A final 7 or 17 reads a small table of roots in product order. For a large prime,
+the first and last chirp products happen while copying. The padding length stays the same.
+The general packed path uses two extra arrays of four lanes for input and output.
+It handles pass lengths from 64 to 4096. Leftover lines still use the original passes.
+
+Real rows with lengths divisible by eight from 64 through 1024 and factors up to five
+can go straight into packed bins. At 1000, packing after a copy took 209 µs for f64
+`rfft`. Packing directly took 152 µs in that trial. Moving the loop over roots outside
+the loop over bins at 255 took 110 µs against 101 before. I dropped that order.
+Sharing the mixed passes with short powers of two cost about 5% on the inverse at 1024.
+I kept the separate power-of-two passes. Pairing two real lines into one complex
+transform would mix their rounding errors. Odd lengths still do a full complex transform.
+
+### Time for 128 rows with mixed factors
+
+Microseconds on an Apple M4, one thread, Blood 0.0.30 and NumPy 2.6.0.
+[Program](../benchmarks/fourier.blood) and [comparison](../benchmarks/fourier.py).
+Median of three alternating runs per Blood build, each with 15 samples.
+NumPy used one run of 15 samples. Times include the plan and the result arrays.
+
+| Type | Length | rfft before | After | NumPy | irfft before | After | NumPy |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| f32 | 225 | 82.9 | 76.2 | 34.4 | 86.3 | 79.3 | 30.5 |
+| f32 | 255 | 103.2 | 96.5 | 58.3 | 106.3 | 99.8 | 44.0 |
+| f32 | 343 | 143.3 | 142.2 | 103.6 | 148.7 | 146.5 | 68.2 |
+| f32 | 600 | 123.9 | 86.3 | 99.3 | 120.7 | 84.2 | 79.1 |
+| f32 | 1000 | 212.6 | 148.3 | 183.2 | 207.2 | 146.1 | 134.3 |
+| f32 | 1009 | 1816.5 | 1440.7 | 1368.8 | 1836.1 | 1457.6 | 707.4 |
+| f64 | 225 | 81.5 | 75.5 | 27.8 | 84.3 | 79.1 | 42.7 |
+| f64 | 255 | 100.1 | 95.6 | 50.7 | 103.4 | 99.1 | 67.3 |
+| f64 | 343 | 140.5 | 140.5 | 82.1 | 145.7 | 145.7 | 109.0 |
+| f64 | 600 | 122.0 | 85.2 | 82.6 | 117.6 | 83.5 | 117.5 |
+| f64 | 1000 | 210.8 | 146.1 | 154.3 | 204.6 | 145.3 | 214.6 |
+| f64 | 1009 | 1816.3 | 1450.5 | 1367.1 | 1844.5 | 1461.8 | 1459.8 |
+
+At 1000 both forward types beat NumPy. The f32 inverse still took 9% longer.
+At 1009 both forward types and the f64 inverse were within 1.2 times NumPy.
+The f32 inverse took 2.06 times as long. At 225, 255 and 343 NumPy was faster
+in both directions. Three passes of seven at 343 still use the original code.
+
+For 128 f64 rows at 1009, `fft` went from 1811 to 1438 µs and `ifft` from 1812
+to 1445 µs. Down 128 columns they went from 1841 to 1473 and 1829 to 1484 µs.
+The largest increase for a matrix was 2.6% for f32 `ifft` down 128 columns at 1000.
+Single lines still use the same arithmetic but often took a little longer.
+The largest increase was 5.1% for f32 `irfft` at 1009, from 26.9 to 28.2 µs.
+Moving the choice of passes into a shared inline function did not help. In one pair
+of runs the single f32 inverse at 1009 took 28.7 µs against 27.0 before. I dropped it.
+
+### Accuracy for mixed factors
+
+The two builds gave identical bits for the first row of eight for `rfft` and `irfft`.
+The inverse inputs were independent. I checked both types at lengths 1 through 300,
+343, 600, 1000, 1009, 1024 and 1536. I compared up to 17 evenly spaced outputs per
+transform with direct sums at 70 decimal digits. The unit is the input norm times
+2^-24 or 2^-53. For the inverse I used the full mirrored spectrum and divided by n.
+
+| Type | rfft before | After | irfft before | After |
+|---|---:|---:|---:|---:|
+| f32 | 2.05 | 2.05 | 2.75 | 2.75 |
+| f64 | 8.20 | 8.20 | 12.06 | 12.06 |
+
+The generated tests compare all four calls with individual lines on both axes.
+They caught an incorrect sine sign, a wrong root stride and a missing factor of two
+in the inverse. I did not time stepped views, every length or other processors.
+
+## 2027-01-01 · Everyday functions measured again (#193)
+
+The [31 December survey](../benchmarks/results/apple-m4-survey.json) used `fc5b501` and Blood 0.0.28.
+Since then, `d53a955` wrote conversions and scalar arithmetic in one pass.
+`42609ae` batched normal draws and copies. `99006ee` added vector math.
+`2adfc21` searched for positions in blocks. The table includes all these changes and a new compiler.
+It cannot tell us how much the compiler alone helped.
+
+Median µs per call on an Apple M4. We requested one thread. Before is 31 December.
+Now is `787811e` with Blood 0.0.30 and NumPy 2.6.0 on the same machine.
+We ran [the survey](../benchmarks/survey.py) twice with `shift` added, once next to `scale` and once at the end.
+Each run timed both orders. We pooled the 28 samples per side. The ratio is Now divided by NumPy.
+The type is the input type for conversions. The old survey omitted `shift`.
+
+| Function | Type | 128² before | Now | NumPy | Ratio | 1024² before | Now | NumPy | Ratio |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| to f32 | f32 | 4.20 | 1.09 | 1.07 | 1.01 | 261.05 | 60.13 | 58.85 | 1.02 |
+| to f32 | f64 | 4.19 | 1.16 | 1.32 | 0.88 | 259.05 | 102.43 | 83.60 | 1.23 |
+| to f64 | f32 | 4.30 | 1.82 | 1.63 | 1.12 | 254.76 | 117.75 | 116.30 | 1.01 |
+| to f64 | f64 | 4.14 | 1.99 | 1.85 | 1.07 | 255.77 | 129.08 | 131.38 | 0.98 |
+| normal | f32 | 177.17 | 72.33 | 39.35 | 1.84 | 11505.40 | 4639.33 | 2607.54 | 1.78 |
+| normal | f64 | 171.90 | 59.95 | 60.85 | 0.99 | 11390.12 | 3721.04 | 3830.85 | 0.97 |
+| tan | f32 | 150.58 | 23.51 | 37.38 | 0.63 | 9814.06 | 1492.01 | 2354.31 | 0.63 |
+| tan | f64 | 150.42 | 47.69 | 48.79 | 0.98 | 9841.15 | 3028.29 | 3101.29 | 0.98 |
+| scale | f32 | 4.08 | 1.46 | 1.30 | 1.13 | 188.39 | 81.68 | 67.36 | 1.21 |
+| scale | f64 | 7.79 | 1.98 | 2.16 | 0.92 | 389.56 | 135.11 | 140.90 | 0.96 |
+| shift | f32 |   | 1.26 | 1.14 | 1.11 |   | 70.72 | 68.30 | 1.04 |
+| shift | f64 |   | 1.95 | 2.17 | 0.90 |   | 139.44 | 146.51 | 0.95 |
+| pow 3 | f32 | 150.87 | 39.96 | 38.28 | 1.04 | 9489.88 | 2531.98 | 2425.23 | 1.04 |
+| pow 0.7 | f32 | 148.46 | 40.15 | 38.33 | 1.05 | 9448.35 | 2526.62 | 2450.38 | 1.03 |
+| take rows | f32 | 4.93 | 1.08 | 2.10 | 0.52 | 263.14 | 64.32 | 93.92 | 0.68 |
+| take rows | f64 | 5.06 | 1.88 | 4.13 | 0.45 | 270.96 | 133.46 | 205.71 | 0.65 |
+| log1p | f32 | 83.27 | 22.45 | 29.29 | 0.77 | 5223.67 | 1416.25 | 1857.18 | 0.76 |
+| log1p | f64 | 79.74 | 37.48 | 44.98 | 0.83 | 5255.27 | 2375.73 | 2858.88 | 0.83 |
+| argmax | f32 | 15.60 | 1.99 | 6.03 | 0.33 | 991.87 | 116.12 | 366.46 | 0.32 |
+| argmax | f64 | 15.52 | 2.57 | 9.73 | 0.26 | 989.13 | 158.21 | 595.62 | 0.27 |
+| argmax of rows | f32 | 14.18 | 7.95 | 5.49 | 1.45 | 970.72 | 276.82 | 351.66 | 0.79 |
+| argmax of rows | f64 | 14.65 | 6.47 | 7.41 | 0.87 | 1000.05 | 244.09 | 568.77 | 0.43 |
+| copy every second column | f32 | 5.57 | 1.61 | 2.29 | 0.70 | 337.97 | 77.53 | 134.52 | 0.58 |
+| copy every second column | f64 | 5.54 | 2.12 | 2.37 | 0.89 | 335.83 | 113.73 | 134.61 | 0.84 |
+
+The largest ratio was 1.84 for f32 normal draws. Both types draw pairs of f64 numbers
+until a pair falls inside the unit circle. This keeps the seeded sequence and leaves the generator
+at the right position. A separate run copied columns with steps -1, -2, 3 and -5.
+Those ratios ranged from 1.23 to 1.72. We did not time every stride or other machines.
+
+### Variation between runs
+
+We alternated the original and expanded surveys on the same library. Some medians moved by more than 10%.
+For example, the first expanded run took 191 µs to take rows of a 1024² f32 array.
+Seven samples took 323 to 590 µs and seven took 57 to 60 µs. The original took 58 µs.
+Running that job alone took 63 and 73 µs. We could not explain the two groups.
+
+We ran jobs that rose by more than 10% in separate processes. Some stayed slower.
+For 128² f64 values, a plain copy took 2.04 µs alone and 1.34 in the original survey.
+A conversion to the same type took 1.96 and 1.38 µs. Both call the same copy.
+The library source was identical in all these runs. Timing depended on the program and the run.
+
+No kernel needed a change. We kept the same bits and the same tests.
+Three temporary faults failed tests. We halved the factor inside the square root for normal draws,
+read consecutive columns for step two and converted the first value of a block for every position.
+We removed all three before the full checks.
+
+### What is still above twice NumPy's time
+
+One more pass of the survey on `787811e`, without `shift`. The table gives the largest ratio at 128² and 1024², over f32 and f64. The other 43 of 55 functions are below 2.
+
+| Functions | Largest ratio | Task |
+|---|---:|---|
+| concatenate rows, columns | 37.6, 20.9 | #37 |
+| max, max of rows, max of columns | 27.1, 19.0, 15.6 | #38 |
+| compare, where | 23.4, 15.0 | #36 |
+| abs, sqrt, clip | 16.4, 8.0, 3.9 | #39 |
+| std of rows, sum of rows | 7.6, 6.5 | #42 |
+
+## 2027-01-01 · Elimination that overflows
+
+A second review found four failures with values near the largest f64. The first one was new in the entry about equations near the limits of f64.
+
+- **`solve` and `inverse` gave a wrong number without an error.** The matrix [h, h, 0; -h, h, 0; 0, 0, 1e-200] with h = 1.2e308 and the right side (h, h, 0) gave (1, 0, 0). The answer is
+  (0, 1, 0). Scaling was skipped because of 1e-200. A pivot became infinite, and dividing by it gave 0. That entry says the call then does what NumPy does. This was wrong: NumPy gives NaN here.
+- **`least_squares` gave zeros and rank 0** for the same matrix with h = 1.5e308, because its largest singular value is out of range.
+- **One very small number in a right side** brought the old overflow back.
+- **`determinant` gave infinity** where the result is 2e216. The pivots were kept in range, but elimination was not.
+
+### Decisions
+
+- **Look at the result and not at the input.** An overflow in elimination always leaves an infinity or NaN in the factors. An overflow after that always leaves one in the answer.
+  When the largest value makes an overflow possible, we look at the factors. If one is not finite, all become NaN, and so does every answer from them. One look at the answers then finds both kinds.
+  Only columns with such a value are computed again. If the second answer is not finite either, the finite values of the first one stay. We also tried to
+  replace single values. Two answers of a nearly singular matrix differ, and a mix of them was wrong.
+- **The second try uses numbers with their own exponent.** Each is an f64 from 1 to 2 and an integer power of two, so nothing overflows or underflows on the way.
+- **Our first second try was wrong.** It divided rows and columns by powers of two and solved groups of right sides. An exact check by another reviewer found finite wrong answers: values became zero
+  inside the groups, and the division by 2^64 cost digits. Both are gone, and so is the error `NotConverged` for such matrices.
+- **Pivots are compared by their share of the largest value that is left in their row**, measured again in each step. Sizes measured once at the start gave a factor of 2^1017. Equal columns, and
+  pivots from the whole matrix, were not better in about 8,500 columns that we compared with exact answers.
+- **The second try corrects its own answer.** It puts the answer into the equations and solves for what is left. Each round removes about 16 digits of the error. Without this, 33 to 45 of
+  1,500 inverses in the exact check had a wrong large value. Now it is at most 10, nearly all in matrices below 1e289, which keep their old bits. Most columns need two rounds. We stop after 40.
+- **A plain product and not a fused one.** A fused product keeps the rounding error of numbers that should cancel. That gave more wrong answers.
+- **Values from 1e289 on beside values smaller by 1e100 go to the second try at once.** Elimination may stay finite there and still lose the small values.
+- **A zero pivot does not always mean a singular matrix.** In [3e288, 0, 1e288; 2e-150, 0, 0; 0, 2, 0], rounding makes one. Such a matrix gets a second try when its sizes differ by more than
+  a factor of 1e100. Every other matrix is still refused as `Singular`.
+- **From 65 rows on, an overflow is possible from smaller values too.** The check uses the number of rows. A matrix of 100 rows and values of 2^925 gave zeros before.
+- **`least_squares` divides values from 1e289 on by 2^64.** It has no pivots that could become zero. It tries once more with a smaller right side when the answer is not finite.
+- **Each column of a right side has its own power** when one is too large for the common one. A column near 1e308 took digits from a column near 1e-311.
+
+### Tests
+
+- `src/range_tests.blood` has the four failures inside matrices of 3 to 40 rows, also with rows and columns exchanged, in stacks, with one and with four right sides, and once through the gradient of `solve`.
+  It also has the two matrices that were wrong in our first version, a zero pivot from rounding, a system that needs several rounds, and the sign of a determinant.
+- `validation/linear.py` makes 1,500 systems of 1 to 6 rows with values of very mixed sizes. It puts each finite answer into the system in exact fractions. An infinity or NaN needs an exact answer
+  that is out of range. The largest error in 32 seeds is 1.6 units, with a limit of 10. Matrices that f64 cannot tell from a singular one are counted instead: 0 to 8 refused calls for each seed,
+  and 3 wrong columns in all 32 seeds.
+- 260 inputs below 1e289, from 1 to 100 rows and with stacks, gave the same bytes as before in all functions of the file. `solve` and `inverse` below 16 rows kept the bits of blood-numerics in 4,096 generated cases.
+  That test now uses 2^950 and not 2^1000 for its large matrices. Without the division by 2^64, the last bit of an inverse can differ there.
+- We planted thirteen faults in the first version and thirteen in this one. One changes no result. A test or the check finds each of the others.
+
+### Times
+
+Medians of five runs on an Apple M4, old and new program in turn, in microseconds.
+
+| | Before | After |
+|---|---:|---:|
+| `solve`, 3 rows | 0.176 | 0.176 |
+| `solve`, 32 rows | 3.94 | 3.74 |
+| `solve`, 256 rows | 383 | 375 |
+| `solve`, 1000 systems of 3 rows | 92.2 | 83.2 |
+| `inverse`, 3 rows | 0.136 | 0.139 |
+| `inverse`, 1000 matrices of 3 rows | 88.3 | 79.0 |
+| `determinant`, 3, 32 and 256 rows | 0.077, 2.95, 355 | 0.078, 3.07, 365 |
+
+`determinant` takes up to 4% longer, because it did not look at the sizes before. A `solve` that needs the second try takes 0.52, 45 and 37,400 µs with 3, 32 and 256 rows.
+So it is 3, 12 and 100 times slower.
+
+### What stays wrong
+
+- A matrix that f64 cannot tell from a singular one can be refused, or give a wrong number or an infinity. Twice as many digits did not help reliably when we tried them in a model.
+- Without an overflow, a badly scaled matrix below 1e289 can still give a wrong answer. NumPy does the same.
+- An answer can depend on digits of another answer that f64 cannot hold. Then it is wrong in any order of the steps.
+- An exactly singular matrix with sizes that differ by more than a factor of 1e100 can now give large numbers and not `Singular`, when rounding leaves a small pivot in the second try.
+- Very small values can lose digits in elimination. With u = 5e-324, a block [3u, u; u, 3u] beside two values of 1e300 gives a determinant that is 12% too large. NumPy gives the same.
+
+## 2027-01-01 · Gamma draws with a large scale
+
+For alpha below 1 a draw includes a factor u^(1/alpha). With seed 7, alpha 0.001 and scale 1e300, that factor rounded to zero before
+scaling, giving zero instead of about 1.02525e-80. When the exponent is below -708 and the scale exceeds one, multiply each of the
+draw and scale by the square root of the factor before multiplying them together. Other lanes keep the original order and the random
+stream is unchanged.

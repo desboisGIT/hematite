@@ -315,15 +315,45 @@ priv fn tall_svd(mut a: [f64], m: u64, n: u64) -> linalg.Svd fails { linalg.Erro
 // The shortest x that minimizes |a x - b|, the rank and the singular values. Values up to `cut` times the largest count as zero.
 @overflow(wrap)
 priv fn factor_least_squares(mut a: [f64], mut b: [f64], m: u64, n: u64, cols: u64, cut: f64) -> (Vec<f64>, u64, Vec<f64>) fails { linalg.Error } {
-    let scale = with_room(mut a)
-    let power = side_with_room(mut b, scale)
-    if std.num.min(m, n) < SVD_FROM {
+    let scale = less_large(mut a)
+    if scale == 0 {
+        let (k, _) = with_room(mut a, n)
+        scale = k
+    }
+    let powers = Vec.with_capacity<i64>(cols)
+    for c in 0..cols {
+        let column = column_of(b, cols, c)
+        powers.push(less_large(mut column))
+        if powers[c] != 0 { put_column(mut b, cols, c, column) }
+    }
+    let more = sides_with_room(mut b, cols, scale)
+    for c in 0..more.len() { powers[c] += more[c] }
+    let svd: Option<linalg.Svd> = if std.num.min(m, n) < SVD_FROM { .None } else { .Some(factor_svd(mut a, m, n)?) }
+    let (x, rank, values) = least_from(svd, a, b, m, n, cols, cut)?
+    if !all_finite(x) {
+        // An answer may fit although sums on the way to it did not.
+        for c in 0..cols {
+            if all_finite(column_of(x, cols, c)) { continue }
+            let column = column_of(b, cols, c)
+            stretch(mut column, -64)
+            put_column(mut b, cols, c, column)
+            powers[c] += 64
+        }
+        let (again, _, _) = least_from(svd, a, b, m, n, cols, cut)?
+        x = again
+    }
+    stretch_sides(mut x, cols, powers)
+    stretch(mut values, scale)
+    (x, rank, values)
+}
+
+// The steps with a and b in range. `svd` holds the factors of a large matrix. A small one goes to blood-numerics.
+@overflow(wrap)
+priv fn least_from(svd: Option<linalg.Svd>, a: [f64], b: [f64], m: u64, n: u64, cols: u64, cut: f64) -> (Vec<f64>, u64, Vec<f64>) fails { linalg.Error } {
+    let .Some(f) = svd else {
         let linalg.Lstsq { x, rank, values, .. } = linalg.lstsq(a, b, m, n, cols, cut)?
-        stretch(mut x, power)
-        stretch(mut values, scale)
         return (x, rank, values)
     }
-    let f = factor_svd(mut a, m, n)?
     let parts = linalg.matmul(f.u, b, f.few, m, cols)
     let rank: u64 = 0
     for i in 0..f.few {
@@ -333,8 +363,5 @@ priv fn factor_least_squares(mut a: [f64], mut b: [f64], m: u64, n: u64, cols: u
     }
     let x = Vec.filled(n * cols, 0.0f64)
     linalg.add_product(mut x, 0, cols, 1.0, linalg.turned(f.v, n), linalg.grid(parts, cols), n, f.few, cols)
-    let linalg.Svd { values, .. } = f
-    stretch(mut x, power)
-    stretch(mut values, scale)
-    (x, rank, values)
+    (x, rank, f.values.clone())
 }

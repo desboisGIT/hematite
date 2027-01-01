@@ -664,7 +664,7 @@ An `.npz` file holds several arrays, each with a name. `np.savez` and `np.savez_
   character, and a last name that looks like a zip record give `.InvalidNpz`. A file of 4 GiB or more, or with 65,535 arrays or more, gives `.UnsupportedNpz`.
 - **Reading.** Stored and deflate-compressed files, also with zip64 records. Encryption, other kinds of compression, and names in an old character set
   give `.UnsupportedNpz`. Files in the archive whose names do not end in `.npy` are left out.
-- **Damaged files.** Every offset, size, name and checksum is checked, and no two arrays may share bytes. Otherwise you get `.InvalidNpz`.
+- **Damaged files.** The list of arrays at the end of the file, every name and the checksum of every array are checked, and no two arrays may share bytes. Like NumPy, Hematite does not read the second copy of the sizes beside each array. Otherwise you get `.InvalidNpz`.
 - **Memory.** Compressed data can be about a thousand times smaller than its array, also in an honest file of zeros. A large array is unpacked only if
   its header fits the size in the archive. If strangers send you files, limit the size of the file.
 
@@ -1165,8 +1165,12 @@ Signs of vectors are not normalized and can differ from NumPy. Work happens in f
 and f32 results are rounded once. Input with NaN or infinity is refused.
 `cholesky` and `eigen_symmetric` read the lower triangle only, so nothing above the diagonal, NaN and
 infinity included, affects them.
-`Singular` means an exact zero pivot. Very large and very small matrices are scaled inside where that helps, and this never makes a pivot zero. A nearly singular matrix returns a result with a
+`Singular` means an exact zero pivot. Very small matrices are scaled inside, and this never makes a pivot zero. A nearly singular matrix returns a result with a
 large error, so look at the singular values when that matters.
+When elimination overflows in `solve`, `inverse` or `determinant`, the call runs it again with numbers that cannot overflow. So an overflow never gives an ordinary but wrong number.
+`solve` and `inverse` also do this for values above 1e289 beside much smaller ones, and when rounding left a zero pivot in a matrix whose sizes differ by more than a factor of 1e100.
+This takes from 3 to more than 100 times as long. Rounding can still make the answer of a nearly singular matrix wrong.
+Values below about 1e-292 are stored with fewer digits once they become smaller than 2.2e-308 on the way. Results that depend on them have a larger error.
 Empty matrices are valid.
 
 ### Stacks of matrices

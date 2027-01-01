@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+- Faster Fourier transforms on groups of lines. On an Apple M4, `rfft` on 128 f64 rows of length 1000 went from 211 to 146 µs and at 1009 from 1816 to 1451 µs. Some single lines took up to 5.1% longer. See [the measurements](docs/ENGINEERING.md#fourier-transforms-with-mixed-factors).
+- The speed survey now includes `shift`. On an Apple M4, [all functions in #193](docs/ENGINEERING.md#2027-01-01--everyday-functions-measured-again-193) took at most 1.84 times NumPy’s time by the median at both sizes.
 - Faster: products with few columns, a matrix times a vector, arithmetic between an array and a row or a column, one number divided by an array, `hypot`, and `interp` with
   positions in order. Results keep their bits. [Twelve whole programs](benchmarks/programs/README.md) now take 0.77 times NumPy's time by the median on an Apple M4, and 1.32 before.
   One of them, a spectrogram, still takes twice NumPy's time.
+- On an Apple M4, `rfft` on 128 rows of 256 f64 values went from 44.5 to 31.8 µs and `irfft` from 42.3 to 30.9 µs. See [the measurements](docs/ENGINEERING.md#short-real-fourier-transforms-191).
 - New: array methods can be called on a tensor without `.view()`, as in `phase.cos().scale(-0.5)?.shift(0.5)?`.
   Other array arguments still take views. Existing calls keep their meaning.
 - New: `solve`, `inverse`, `cholesky`, `qr`, `svd` and `eigen_symmetric` take stacks of matrices, with any number of leading axes, like NumPy 2. `solve` broadcasts
@@ -14,6 +17,8 @@
 - `pow(2.0)`, `pow(1.0)` and `pow(-1.0)` compute `x * x`, a copy and `1 / x` directly. By [@tedin7](https://github.com/tedin7).
 - Fixed: `solve`, `inverse`, `least_squares` and `determinant` with values near the limits of f64. Some gave infinity although the answer is an ordinary number,
   and some matrices with very large and very small values were called `Singular`. Other results keep their bits, and the speed is the same.
+- Fixed: a matrix with values near 1e308 beside very small ones could give a wrong number without an error in `solve` and `inverse`, zeros in `least_squares`, and infinity in
+  `determinant`. An answer that overflowed on the way is now computed again in a slower way that cannot overflow.
 - Developed and tested on Blood 0.0.30.
 - New: `Graph.attention`, scaled dot-product attention with an optional mask, for any number of heads, and `Mask.causal` for texts. A query that may attend to
   nothing gives zeros. [The guide](docs/TRAINING.md#use-attention) shows several heads, and [an example](examples/recall.blood) shows what attention changes.

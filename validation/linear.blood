@@ -1,6 +1,6 @@
 // Linear algebra probe. Reads two NPY files, the first preceded by its length as
 // eight little-endian bytes. Writes each result the same way. When one of them has more than two axes,
-// they are stacks, and square matrices must be positive definite.
+// they are stacks, and square matrices must be positive definite. A length of zero is followed by many pairs, each file with its length.
 namespace validation.linear
 
 fn put(mut out: Vec<u8>, x: hematite.Tensor<f64>) fails { hematite.Error } {
@@ -27,10 +27,49 @@ fn stacks(a: hematite.View<f64>, b: hematite.View<f64>, mut out: Vec<u8>) fails 
     }
 }
 
+// An answer, or an array without values when the matrix is singular.
+fn put_answer(mut out: Vec<u8>, x: Result<hematite.Tensor<f64>, hematite.Error>) fails { hematite.Error } {
+    match x {
+        .Ok(y) => put(mut out, y)?,
+        .Err(.Singular) => put(mut out, hematite.Tensor.zeros<f64>([0])?)?,
+        .Err(e) => fail e,
+    }
+}
+
+fn number(a: hematite.View<f64>) -> hematite.Tensor<f64> fails { hematite.Error } { hematite.Tensor.scalar(a.determinant()?) }
+
+fn least(a: hematite.View<f64>, b: hematite.View<f64>) -> hematite.Tensor<f64> fails { hematite.Error } {
+    let f = a.least_squares(b)?
+    f.x
+}
+
+// Many square systems of very mixed sizes, each file preceded by its length.
+fn mixed(input: [u8], mut out: Vec<u8>) fails { hematite.Error } {
+    let at: u64 = 0
+    while at < input.len() {
+        let middle = at + 8 + std.bytes.load_u64_le(input, at)
+        let end = middle + 8 + std.bytes.load_u64_le(input, middle)
+        let a = hematite.Tensor.from_npy<f64>(input[at + 8..middle])?
+        let b = hematite.Tensor.from_npy<f64>(input[middle + 8..end])?
+        put_answer(mut out, try a.view().solve(b.view()))?
+        put_answer(mut out, try a.view().inverse())?
+        put_answer(mut out, try least(a.view(), b.view()))?
+        put_answer(mut out, try number(a.view()))?
+        at = end
+    }
+}
+
 pub fn main() fails { std.sys.IoError, hematite.Error } {
     provide { std.sys.Host } {
         let input = std.sys.Stdio.read_all_bytes(64 * 1024 * 1024)?
         let bytes: [u8] = input.view_of()
+        // No length at all stands for many systems.
+        if std.bytes.load_u64_le(bytes, 0) == 0 {
+            let all: Vec<u8> = []
+            mixed(bytes[8..], mut all)?
+            std.sys.Stdio.write_out(all)?
+            return
+        }
         let split = 8 + std.bytes.load_u64_le(bytes, 0)
         let a = hematite.Tensor.from_npy<f64>(bytes[8..split])?
         let b = hematite.Tensor.from_npy<f64>(bytes[split..])?

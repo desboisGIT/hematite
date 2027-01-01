@@ -64,6 +64,7 @@ fn run<T: hematite.Element + Copy + std.Storable>(job: u64, n: u64, x: hematite.
         52 => first(hematite.Tensor.linspace<T>(num<T>(0.0), num<T>(1.0), n * n)?),
         53 => first(hematite.Tensor.uniform<T>([n, n], mut rng)?),
         54 => first(hematite.Tensor.normal<T>([n, n], mut rng)?),
+        55 => first(x.shift(1.5)?),
         _ => 0.0,
     }
 }
@@ -84,7 +85,7 @@ fn measure<T: hematite.Element + Copy + std.Storable>(n: u64) needs { std.sys.Ho
     let order: Vec<i64> = []
     for i in 0..n { order.push(((i * 5 + 3) % n).to_i64()) }
     let rng = std.rand.seeded(1)
-    for job in 0..55 {
+    for job in 0..56 {
         let calls: u64 = 1
         // Double the calls until one sample takes long enough.
         loop {
