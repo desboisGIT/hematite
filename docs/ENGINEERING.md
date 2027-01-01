@@ -3676,3 +3676,51 @@ return during the first pass. Row argmax in the same runs, in µs.
 
 On an Apple M4 both changes help too. Two runs of the survey for each version, by turns, in µs for f64 at 1024²: taking columns went from 1053 to 275
 and row argmax from 226 to 185. Against NumPy that is 0.15 and 0.33 of its time there.
+
+## Spectrogram windows and magnitude
+
+On an Apple M4 with one thread, the unchanged spectrogram took 242.7 µs at
+`360ba0e`, 131.3 µs after these changes and 125.5 µs in NumPy 2.6.0.
+Blood 0.0.30 release builds took turns over six rounds of 120 ms each per program.
+The twelve programs wrote identical NumPy files before and after. The largest
+increase among the other eleven was 1.3% for `components`.
+
+Median µs per step alone on the same inputs. Each round kept nine batches of
+500 calls after one warm-up batch. These timings exclude the previous steps,
+so their sum need not equal a whole call.
+
+| Step | Before | After | NumPy |
+|---|---:|---:|---:|
+| Make frames | 87.61 | 13.25 | 3.36 |
+| Hann window | 0.75 | 0.73 | 2.75 |
+| Multiply frames by window | 6.75 | 7.44 | 13.84 |
+| Real FFT | 37.18 | 37.66 | 32.96 |
+| Magnitude | 41.80 | 39.27 | 27.33 |
+| Window energy | 0.15 | 0.13 | 0.35 |
+| Square | 2.17 | 2.09 | 1.96 |
+| Normalize | 1.92 | 1.85 | 2.71 |
+| Add floor | 1.89 | 1.87 | 2.35 |
+| Logarithm | 31.96 | 30.93 | 38.61 |
+| Scale to decibels | 1.80 | 1.76 | 2.37 |
+
+NumPy makes an overlapping view. Hematite copies 127 windows. Each `assign`
+used to find two offsets per sample by division. Now it checks the strides
+after broadcasting and copies a dense interval at once. That alone took
+15 to 16 µs for all windows. A single slice also skips two layout copies.
+Repeated values and reversed rows keep the original loop.
+
+For dense inputs `hypot` computes two groups of four before storing either.
+It keeps the correction for rounding in each square and in the square root.
+At the first unusual group it resumes the old loop. NumPy's complex magnitude
+is still faster. The FFT and logarithm are unchanged. Hematite uses the natural
+logarithm and a different final scale from NumPy's base ten logarithm.
+
+Generated tests compare bytes in both types with offsets, empty and singleton
+axes, tails, reversed and repeated values, NaN and infinity. I did not time
+other processors or the full programs in f32.
+
+The survey binaries had identical machine code (`otool -t`). Neither changed
+function is in the survey. Across 336 cases the median ratio was 0.99 and
+1.01 with the order reversed. Individual times varied by more than 5%.
+For example, taking rows of a 1024 square f64 matrix took twice as long in
+the first run and 0.98 times as long in the repeat.

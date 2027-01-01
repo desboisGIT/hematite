@@ -8,7 +8,7 @@
 - The speed survey now includes `shift`. On an Apple M4, [all functions in #193](docs/ENGINEERING.md#2027-01-01--everyday-functions-measured-again-193) took at most 1.84 times NumPy’s time by the median at both sizes.
 - Faster: products with few columns, a matrix times a vector, arithmetic between an array and a row or a column, one number divided by an array, `hypot`, and `interp` with
   positions in order. Results keep their bits. [Twelve whole programs](benchmarks/programs/README.md) now take 0.77 times NumPy's time by the median on an Apple M4, and 1.32 before.
-  One of them, a spectrogram, still takes twice NumPy's time.
+- Faster dense `assign` and `hypot` cut [spectrogram time](docs/ENGINEERING.md#spectrogram-windows-and-magnitude) from 243 to 131 µs on an Apple M4. Results keep their bits.
 - On an Apple M4, `rfft` on 128 rows of 256 f64 values went from 44.5 to 31.8 µs and `irfft` from 42.3 to 30.9 µs. See [the measurements](docs/ENGINEERING.md#short-real-fourier-transforms-191).
 - New: array methods can be called on a tensor without `.view()`, as in `phase.cos().scale(-0.5)?.shift(0.5)?`.
   Other array arguments still take views. Existing calls keep their meaning.

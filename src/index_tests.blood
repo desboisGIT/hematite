@@ -127,3 +127,32 @@ test "column gathers preserve bits across blocks and tails" (seed: u64, mut t: s
         assert v.data[i * picks.len() + j].to_bits() == y.get(at)?.to_bits()
     } }
 }
+
+priv fn check_assign_bits<T: Element + Copy + std.Storable>(n: u64, mut t: std.Tape) fails { Error } {
+    let a = random_bits<T>([n + 2], mut t)?
+    if n >= 3 {
+        a.data[1] = Element.narrow<T>(std.f64.NAN)
+        a.data[2] = Element.narrow<T>(std.f64.INFINITY)
+        a.data[3] = Element.narrow<T>(-0.0)
+    }
+    let row = a.slice(0, Slice { start: .Some(1), stop: .Some(-1) })?
+    let dst = Tensor.zeros<T>([4, n])?
+    let middle = Slice { start: .Some(1), stop: .Some(3) }
+    dst.assign([middle], row)?
+    dst.assign([Slice { start: .Some(2), stop: .Some(3) }], row.slice(0, Slice { step: -1 })?)?
+    dst.assign([Slice { start: .Some(3) }], row)?
+    let expected = Tensor.zeros<T>([4, n])?
+    for i in 0..n {
+        expected.data[n + i] = a.data[1 + i]
+        expected.data[2 * n + i] = a.data[n - i]
+        expected.data[3 * n + i] = a.data[1 + i]
+    }
+    assert dst.to_npy()? == expected.to_npy()?
+}
+
+test "assign preserves every bit in dense, reversed and repeated rows" (seed: u64, mut t: std.Tape) {
+    for n in [0u64, 1, 17, t.pick(300)] {
+        check_assign_bits<f32>(n, mut t)?
+        check_assign_bits<f64>(n, mut t)?
+    }
+}
