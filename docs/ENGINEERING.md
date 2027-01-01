@@ -3261,7 +3261,7 @@ Blood 0.0.30 and NumPy 2.6.0, under the shared timing lock. The base was `9139fb
 
 ## 2027-01-01 · Whole programs as fast as NumPy (#184)
 
-Someone ported twelve NumPy programs to Hematite with only the documentation. They are now [a benchmark](../benchmarks/programs/README.md), with generated inputs and a check of the results.
+In our own trial, a coding agent ported twelve NumPy programs to Hematite with only the documentation. They are now [a benchmark](../benchmarks/programs/README.md), with generated inputs and a check of the results.
 Median µs of one call, Apple M4, one thread, Blood 0.0.30, NumPy 2.6.0 with Accelerate. Before is `9139fbd`. Each ratio is against NumPy in the same run.
 
 | Program | Before | Ratio | Now | NumPy | Ratio |
@@ -3335,6 +3335,7 @@ All results keep their bits. Each sum adds its products in the same order and is
 - `interp` takes 3 to 5% longer in random order, 6 to 9% with steps of 20 lines and 3% with steps of 200.
 - In `benchmarks/survey.py`, `abs`, `sqrt` and `clip` in f32 take 1.12 to 1.25 times as long, and `cumsum` of rows in f64 1.2 to 1.37. Their code has not changed. In a smaller program they take the
   same time before and after, so we think that the place of the code in the program causes it. We have not proved that.
+  A second run by the reviewer, with only seven functions in the program and old and new in turn, gave 0.97 to 1.06 for all of them.
 - `benchmarks/products.blood` shows products of 1 to 3 rows 1 to 5 ns slower. In another program they are within 0.6 ns, and `matmul` takes the same time. Products of 4 to 512 rows take 0.65 to 1.04 times the time of before.
 - Factorizations, stacks, FFT and the other functions have a median ratio of 1.00.
 
