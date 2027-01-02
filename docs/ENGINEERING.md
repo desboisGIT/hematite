@@ -4025,3 +4025,16 @@ its transpose -1, the exact one. Dividing 2^-52 by the pivot gives 2^-1075, whic
 - **Checks.** Residuals for sizes 1 to 200 in f32 and f64, with NaN in the other triangle, for well conditioned triangles and for random ones, and NumPy's
   `linalg.solve` on the same triangle.
 - No timings were taken.
+
+## 2027-01-02 · Eight samples at a time in linspace
+
+Divide two groups of four f64 indices by the interval count. Multiplying
+by a rounded reciprocal could change bits. Keep the two formulas for
+equal and opposite signs. Narrow only at the end. Both types matched
+the scalar bits for lengths 0 through 40, 1025 and 8199, with and without
+the endpoint.
+
+Apple M4, Blood 0.0.30 release. Run survey jobs 52 and 12 at 1024 squared
+in five alternating pairs. Take the minimum time per call over seven
+samples per run. Job 52 went from 563.3 to 209.2 µs in f32 and from
+493.8 to 198.7 µs in f64.

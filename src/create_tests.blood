@@ -146,3 +146,33 @@ test "normal draws have the bits of the standard stream at every length" {
     check_normal<f64>(5000, 3)?
     check_normal<f32>(5000, 4)?
 }
+
+priv fn check_linspace<T: Element + Copy + std.Storable>(n: u64) fails { Error } {
+    let m = if Element.size<T>() == 4 { std.f32.MAX.to_f64() } else { std.f64.MAX }
+    for (a, b) in [(0.1f64, 3.7f64), (-0.3, -9.1), (-m, m), (2.7, -0.2), (-0.0, 0.0)] {
+        let start = Element.narrow<T>(a)
+        let stop = Element.narrow<T>(b)
+        let first = Element.wide<T>(start)
+        let last = Element.wide<T>(stop)
+        for endpoint in [true, false] {
+            let values = Tensor.linspace<T>(start, stop, n, endpoint)?
+            assert values.len() == n
+            for i in 0..n {
+                let d = if endpoint { n - 1 } else { n }
+                let expected = if i == 0 { first } else if i == d { last } else {
+                    let t = i.to_f64() / d.to_f64()
+                    if (first < 0.0) != (last < 0.0) { first * (1.0 - t) + last * t } else { first + (last - first) * t }
+                }
+                assert Element.wide<T>(values.as_slice()[i]).to_bits() == Element.wide<T>(Element.narrow<T>(expected)).to_bits()
+            }
+        }
+    }
+}
+
+test "linspace blocks and tails match scalar bits" {
+    for k in 0..43u64 {
+        let n = if k == 41 { 1025 } else if k == 42 { 8199 } else { k }
+        check_linspace<f32>(n)?
+        check_linspace<f64>(n)?
+    }
+}
