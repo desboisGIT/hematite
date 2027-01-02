@@ -8,6 +8,7 @@
 - f32 `expm1`, `log1p` and `tan` are 1.4 to 2.0 times as fast as before on an Apple M4, and 1.7 to 2.7 times on an AMD EPYC server. The last digit of f32 results can change.
 - Combine masks with `and`, `or`, `xor` and `not`, slice several axes in one call with `slices`, borrow a `diagonal` and add it up with `trace`.
   By [@danyalyrn](https://github.com/danyalyrn).
+- Measure arrays with `norm` and `norm_axis`: `.L1`, `.L2` or `.Max`. Values near 1e300 or 1e-300 do not overflow or vanish on the way. By [@danyalyrn](https://github.com/danyalyrn).
 - Read the values that `argmax_axis` and `argsort` point at with `take_along`, count labels with `bincount` and find places in a sorted vector with `searchsorted`.
   By [@Nitjsefnie](https://github.com/Nitjsefnie).
 - Solve with a [triangular matrix](docs/API.md#triangular-systems), such as a factor from `cholesky`, without factoring it again: `solve_triangular`.
