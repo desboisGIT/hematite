@@ -4025,3 +4025,50 @@ its transpose -1, the exact one. Dividing 2^-52 by the pivot gives 2^-1075, whic
 - **Checks.** Residuals for sizes 1 to 200 in f32 and f64, with NaN in the other triangle, for well conditioned triangles and for random ones, and NumPy's
   `linalg.solve` on the same triangle.
 - No timings were taken.
+
+## 2027-01-02 · Eight samples at a time in linspace
+
+Divide two groups of four f64 indices by the interval count. Multiplying
+by a rounded reciprocal could change bits. Keep the two formulas for
+equal and opposite signs. Narrow only at the end. Both types matched
+the scalar bits for lengths 0 through 40, 1025 and 8199, with and without
+the endpoint.
+
+Apple M4, Blood 0.0.30 release. Run survey jobs 52 and 12 at 1024 squared
+in five alternating pairs. Take the minimum time per call over seven
+samples per run. Job 52 went from 563.3 to 209.2 µs in f32 and from
+493.8 to 198.7 µs in f64.
+
+## 2027-01-02 · Stores and exponent conversion in f64 log
+
+The M4 loop checked and stored each lane separately. Copying four
+results to one slice gave a single pair of vector stores. It brought
+the minimum from 1.690 to 1.564 ms on its own. Put the exponent bits
+in the fraction of 2^52 and subtract 2^52 + 1023. This was about even
+on M4. AVX2 lacks packed u64 to f64 conversion, so x86-64 gains more.
+
+Same setup as linspace above, job 12, before and after both changes.
+The five minima were 1.742, 1.720, 1.719, 1.715 and 1.713 ms before,
+and 1.624, 1.608, 1.513, 1.616 and 1.633 ms after. The polynomial and
+rounding stayed the same. With `make check-log LOG_COUNT=1000000`,
+all 49,505 sampled f64 results matched bit for bit. The largest error
+against Decimal was 0.63908768 ulp both times.
+
+A shorter series in s = (m − 1) / (m + 1) took 1.403 ms. Using
+r − r²/2 + s(r²/2 + 2s² Q(s²)) raised the peak to 0.65044172 ulp.
+Correcting the division and using 2 atanh(s) took 1.528 ms and gave
+0.52896193 ulp but changed fixed log and random results. We dropped
+both. Keeping the lane mask until the end and growing the output
+without a zero fill gave no clear gain over the slice copy.
+
+On a rented and shared AMD EPYC 9575F, one fixed core, median µs of 36 samples in four alternating passes at 1024 squared
+([raw samples](../benchmarks/results/amd-epyc-9575f-linspace-log.json)). The store also made f64 `exp` and `log1p` faster, since they share the loop.
+f32 `exp`, `log` and `log1p` kept their time.
+
+| Function | 7590c29 | New | NumPy 2.6.0 | New / NumPy |
+|---|---:|---:|---:|---:|
+| linspace f32 | 835.4 | 220.9 | 453.4 | 0.49 |
+| linspace f64 | 835.6 | 209.9 | 346.7 | 0.61 |
+| log f64 | 1,311.4 | 1,062.7 | 537.0 | 1.98 |
+| exp f64 | 803.0 | 651.0 | 562.6 | 1.16 |
+| log1p f64 | 1,530.0 | 1,218.1 | 609.9 | 2.00 |

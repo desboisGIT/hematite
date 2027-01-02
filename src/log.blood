@@ -12,6 +12,12 @@ priv fn log_mantissa(t: u64) -> f64 {
     std.f64.from_bits((t & 0x000fffffffffffff) + 0x3fe6000000000000)
 }
 
+// At 2^52 each fraction bit pattern adds its integer value.
+@inline(always)
+priv fn log_exponent(t: u64) -> f64 {
+    std.f64.from_bits(0x4330000000000000 | (t >> 52))
+}
+
 // x = 2^n * m for a positive normal x.
 @derive(Copy)
 priv struct LogParts {
@@ -24,8 +30,8 @@ priv fn log_parts(x: simd<f64, 4>) -> LogParts {
     let a = x.to_array()
     let t = [log_shift(a[0]), log_shift(a[1]), log_shift(a[2]), log_shift(a[3])]
     let m = std.simd.f64x4.from_array([log_mantissa(t[0]), log_mantissa(t[1]), log_mantissa(t[2]), log_mantissa(t[3])])
-    let n = std.simd.f64x4.from_array([(t[0] >> 52).to_f64(), (t[1] >> 52).to_f64(),
-        (t[2] >> 52).to_f64(), (t[3] >> 52).to_f64()]) - wide_constant(1023.0)
+    let n = std.simd.f64x4.from_array([log_exponent(t[0]), log_exponent(t[1]),
+        log_exponent(t[2]), log_exponent(t[3])]) - wide_constant(4503599627370496.0 + 1023.0)
     LogParts { n, m }
 }
 

@@ -22,7 +22,9 @@ priv fn curve_dense<T: Element + Copy + std.Storable, K: Curve + Copy>(k: K, xs:
     while i < whole {
         let r = Curve.four<K>(k, Element.four<T>(xs, i))
         let y = r.y.to_array()
-        for j in 0..4 { dst[i + j] = Element.narrow<T>(y[j]) }
+        // Check the whole destination once so the compiler can store all four lanes together.
+        let block: [T; 4] = [Element.narrow<T>(y[0]), Element.narrow<T>(y[1]), Element.narrow<T>(y[2]), Element.narrow<T>(y[3])]
+        std.slice.copy_from(mut dst[i..i + 4], block)
         usual = std.simd.boolx4.all(r.usual) && usual
         i += 4
     }
