@@ -3910,3 +3910,50 @@ Tracking the largest magnitude for f32 sums took 270 µs. Adding magnitudes
 gave a tighter bound and fewer retries. At 32 × 32 all four row operations
 improved. At 2 × 4 they changed by at most 1.4 ns. Column times stayed
 within 2% at all three sizes. We did not time x86-64.
+
+## 2027-01-02 · Eight f32 lanes for expm1, log1p and tan
+
+Use the f32 series of exp, log, sin and cos. For expm1, add 1 − 2⁻ⁿ
+before scaling and keep the rounding errors of both sums. Evaluating
+r² P(r) together gave 0.987732 ulp. A separate FMA for r²/2 reduced
+that to 0.792921. Below −18 return −1. Above 88 use the scalar function.
+For log1p use x directly when the reduced exponent is zero. Otherwise
+add the rounding error of 1 + x divided by that sum. For tan reduce
+the signed angle and correct the quotient with the low parts of sine
+and cosine. Odd quadrants use −cos/sin.
+
+Run `build/check-curves JOB 1` after `make check-curves`. Each job
+compared all 2³² f32 inputs with Blood's f64 function. The unit is the
+spacing at the rounded reference. I checked the three peaks again with
+120-digit Decimal and the series in `validation/sincos.py`.
+
+| Function | Job | Largest error (ulp) | Input |
+|---|---:|---:|---:|
+| expm1 | 13 | 0.792921 | 0.34923604130744934 |
+| log1p | 5 | 0.700002 | 0.2823539972305298 |
+| tan | 4 | 0.907435 | 6997.1044921875 |
+
+The test caught a missing log correction and an uncorrected quotient.
+It first missed a lost addition error in expm1. Adding −0.34747997
+caught it (1.112054 ulp). At 37.25 the new tangent differs by one f32
+step and has 0.532155 ulp error. For f64, checksums of the result bits
+matched e5a787a for 1,000,003 inputs per function. Seed 123 alternated
+random bits with uniform values in ±8192, ±710 and ±1.
+
+Apple M4, Blood 0.0.30 release, one thread. Median ns per allocating
+call on n × n arrays. Use the inputs of `benchmarks/functions.blood`
+(0.01 to 12.40). Each binary ran four times, reversing order each pair.
+Each run had four warm-ups and three samples of 20,000, 128 or 4 calls
+at the three sizes. The machine was shared. No x86 measurements.
+
+| Function | n | f32 e5a787a | f32 new | f64 e5a787a | f64 new |
+|---|---:|---:|---:|---:|---:|
+| expm1 | 8 | 105.5 | 60 | 135 | 123.5 |
+| expm1 | 128 | 21019 | 10586 | 28038 | 26411 |
+| expm1 | 1024 | 1330562 | 652848.5 | 1776760 | 1657057 |
+| log1p | 8 | 105 | 74.5 | 168.5 | 159.5 |
+| log1p | 128 | 22038.5 | 14131.5 | 36449 | 34502 |
+| log1p | 1024 | 1399604 | 863734 | 2329458 | 2193905.5 |
+| tan | 8 | 114 | 84 | 208.5 | 204.5 |
+| tan | 128 | 23027.5 | 16944 | 46523 | 46244.5 |
+| tan | 1024 | 1451666.5 | 1049406 | 2982239 | 2949489 |

@@ -115,7 +115,7 @@ test "power log1p tangent and f32 lanes have fixed bits" {
         [1056129096, 1076348275, 1096808316, 905560806, 1196025524],
         [1116876662, 998039816, 881072550, 1985646810, 307308043],
         [1058252795, 1063115323, 1067255073, 1011370813, 1080637862],
-        [1065183017, 1084532216, 3211121365, 1011452042, 3203842939],
+        [1065183017, 1084532216, 3211121365, 1011452042, 3203842938],
         [1074505719, 1082005764, 1093805505, 1065457033, 1515575073],
         [3195930584, 1050966402, 1063333848, 3230449074, 1080526748],
         [1060378649, 1065045054, 1059783826, 1011451043, 3202239221],
@@ -162,4 +162,40 @@ test "f32 powers round correctly next to the largest f32" {
             assert got.is_infinite() == want.is_infinite()
         }
     }
+}
+
+test "f32 expm1 log1p and tan stay within one ulp near reductions and poles" (seed: u64, mut t: std.Tape) {
+    let rng = std.rand.seeded(seed)
+    let pole = (1 + t.pick(5215)).to_f64() * 1.5707963267948966
+    let edge = ((rng.next() % 153).to_f64() - 25.5) * 0.6931471805599453
+    let xs = Vec.with_capacity<f32>(72)
+    for x in [pole.to_f32(), -pole.to_f32(), edge.to_f32(), -0.34747997, 0.3465736, -0.3125, 0.375, -1.0, -18.0, 88.0, 88.72284, 8192.0] {
+        for j in 0..5u32 { xs.push(std.f32.from_bits(x.to_bits() - 2 + j)) }
+    }
+    for x in [-0.0f32, 1.0e-20, -1.0e-20, 1.40129846e-45, -1.40129846e-45] { xs.push(x) }
+    for i in 0..t.pick(8) { xs.push((rng.unit() - 0.5).to_f32()) }
+    let v = View.from_slice<f32>([xs.len()], xs)?
+    for op in [MathOp.Expm1, .Log1p, .Tan] {
+        check_curve_slices(v, op)?
+        let ys = map_math(v, op)
+        for i in 0..xs.len() {
+            let exact = plain(op, xs[i].to_f64())
+            let near = exact.to_f32()
+            if near.is_finite() {
+                let exponent = std.num.max((near.to_bits() >> 23) & 255, 1).to_u64()
+                let ulp = std.f64.from_bits((exponent + 873) << 52)
+                let y = ys.as_slice()[i]
+                assert (y.to_f64() - exact).abs() <= ulp
+                let scalar = Tensor.scalar(xs[i])
+                assert map_math(scalar.view(), op).as_slice()[0].to_bits() == y.to_bits()
+            }
+        }
+    }
+}
+
+test "f32 expm1 log1p and tan have fixed bits at the largest measured errors" {
+    let v = View.from_slice<f32>([3], [0.34923604130744934, 0.2823539972305298, 6997.1044921875])?
+    assert v.expm1().as_slice()[0].to_bits() == 1054212602
+    assert v.log1p().as_slice()[1].to_bits() == 1048488588
+    assert v.tan().as_slice()[2].to_bits() == 1065095311
 }

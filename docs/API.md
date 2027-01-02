@@ -212,7 +212,7 @@ an exponent of 0.5 maps negative infinity to positive infinity, while
 unit in the last place for finite results, also in graphs. The unit is the
 spacing at the rounded exact result in the output type. The same input has the
 same bits in a dense array, a strided view and a scalar tail. For f32,
-`exp`, `log`, `sin`, `cos`, and `pow` with exponents `2.0`, `1.0` and `-1.0`
+`exp`, `expm1`, `log`, `log1p`, `sin`, `cos`, `tan`, and `pow` with exponents `2.0`, `1.0` and `-1.0`
 compute in f32. The other math functions compute in f64 and round once.
 
 `pow(2.0)`, `pow(1.0)` and `pow(-1.0)` take direct paths in the element type:
@@ -227,12 +227,13 @@ rest in f64, including infinities and NaNs.
 | Function | f64 | f32 |
 |---|---|---|
 | `exp` | [-708, 708] | [-87, 87] |
+| `expm1` | up to 709 | up to 88 |
 | `log` | positive normal values | positive normal values |
 | `sin`, `cos`, `tan` | [-8192, 8192] radians | [-8192, 8192] radians |
 | `log1p` | above -1 | above -1 |
 | `pow(y)` | all inputs for `2`, `1`, `-1`; normal x with abs(y log(abs(x))) up to 708 otherwise | the same, and subnormal x |
 
-Overflow of `exp` gives positive infinity. Sine, tangent and `log1p` preserve the
+Overflow of `exp` gives positive infinity. Sine, tangent, `expm1` and `log1p` preserve the
 sign of zero. Cosine of either zero is one.
 
 `tanh`, `sinh`, `cosh`, `asin`, `acos` and `atan` are accurate within two

@@ -42,7 +42,6 @@ fn sweep(job: u64, stride: u64) needs { std.sys.Host } fails { hematite.Error, s
         for i in 0..xs.len() {
             let exact = plain(job, xs[i].to_f64())
             let e = error(ys.as_slice()[i], exact)
-            if job == 13 && !exact.is_nan() { assert ys.as_slice()[i].to_bits() == exact.to_f32().to_bits() }
             if e > worst {
                 worst = e
                 at = xs[i]
