@@ -118,12 +118,36 @@ pub fn View.repeat<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, coun
 
 // Each block of `xs` `count` times in a row.
 priv fn repeat_blocks<T: Element + Copy + std.Storable>(xs: [T], block: u64, count: u64) -> Vec<T> {
+    // Shorter blocks do not gain from a copy, as in `to_tensor`.
+    if block < 4 { return repeat_short(xs, block, count) }
     let data = Vec.with_capacity<T>(xs.len() * count)
     for i in 0..xs.len() / block {
-        for _ in 0..count {
-            // Shorter blocks do not gain from a copy, as in `to_tensor`.
-            if block >= 4 { data.items.copy_from_slice(data.len(), xs, i * block, block) }
-            else { for j in 0..block { data.push(xs[i * block + j]) } }
+        for _ in 0..count { data.items.copy_from_slice(data.len(), xs, i * block, block) }
+    }
+    data
+}
+
+// Writing into an array that has its size already is faster than pushing each value.
+priv fn repeat_short<T: Element + Copy + std.Storable>(xs: [T], block: u64, count: u64) -> Vec<T> {
+    let data = Vec.filled(xs.len() * count, Element.narrow<T>(0.0))
+    let out = data.view_of_mut()
+    if block == 1 && count == 2 {
+        for i in 0..xs.len() {
+            let x = xs[i]
+            out[2 * i] = x
+            out[2 * i + 1] = x
+        }
+    } else if block == 1 {
+        for i in 0..xs.len() {
+            std.slice.fill(mut out[i * count..(i + 1) * count], xs[i])
+        }
+    } else {
+        let k: u64 = 0
+        for i in 0..xs.len() / block {
+            for _ in 0..count {
+                for j in 0..block { out[k + j] = xs[i * block + j] }
+                k += block
+            }
         }
     }
     data
