@@ -415,7 +415,7 @@ test "numpy vstack" {
 test "numpy repeat" {
     let p = hematite.Tensor.from_vec<f64>([2], [-2.0, 1.0])?
     let x = p.view()
-    let got = x.take(0, [0, 0, 1, 1])?
+    let got = x.repeat(0, 2)?
     assert got.shape() == [4]
     close(got.as_slice(), [-2.0, -2.0, 1.0, 1.0])
 }
@@ -430,7 +430,8 @@ test "numpy stack" {
 
 test "numpy tile" {
     let p = hematite.Tensor.from_vec<f64>([2], [-2.0, 1.0])?
-    let got = hematite.concatenate([p.view(), p.view()])?
+    let x = p.view()
+    let got = x.tile([2])?
     assert got.shape() == [4]
     close(got.as_slice(), [-2.0, 1.0, -2.0, 1.0])
 }
@@ -441,6 +442,22 @@ test "numpy append" {
     let got = hematite.concatenate([t.view(), u.view()], 0)?
     assert got.shape() == [4, 2]
     close(got.as_slice(), [4.0, 1.0, 1.0, 3.0, 2.0, 3.0, 4.0, 5.0])
+}
+
+test "numpy np.roll(x, 3)" {
+    let p = hematite.Tensor.from_vec<f64>([2], [-2.0, 1.0])?
+    let x = p.view()
+    let got = x.roll(0, 3)?
+    assert got.shape() == [2]
+    close(got.as_slice(), [1.0, -2.0])
+}
+
+test "numpy np.split(a, 2)[1]" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.split(0, 2)?[1]
+    assert got.shape() == [1, 2]
+    close(got.to_tensor().as_slice(), [1.0, 3.0])
 }
 
 test "numpy sqrt" {

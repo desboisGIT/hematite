@@ -98,3 +98,86 @@ pub fn concatenate<T: Element + Copy + std.Storable>(xs: [View<T>], axis: i64 = 
 pub fn stack<T: Element + Copy + std.Storable>(xs: [View<T>], axis: i64 = 0) -> Tensor<T> fails { Error } {
     join_views(xs, axis, true)?
 }
+
+/// Repeat each position along an axis `count` times in a row. A count of 0 gives an empty axis.
+pub fn View.repeat<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, count: u64) -> Tensor<T> fails { Error } {
+    let at = axis_index(axis, v.rank())?
+    let dims = v.shape().to_vec()
+    dims[at] = repeated_size(dims[at], count)?
+    if volume(dims)? == 0 { return Tensor { data: [], dims } }
+    let block = volume(v.shape()[at + 1..])?
+    let data = match v.as_slice() {
+        .Some(xs) => repeat_blocks(xs, block, count)
+        .None => {
+            let dense = v.to_tensor()
+            repeat_blocks(dense.data, block, count)
+        }
+    }
+    Tensor { data, dims }
+}
+
+// Each block of `xs` `count` times in a row.
+priv fn repeat_blocks<T: Element + Copy + std.Storable>(xs: [T], block: u64, count: u64) -> Vec<T> {
+    let data = Vec.with_capacity<T>(xs.len() * count)
+    for i in 0..xs.len() / block {
+        for _ in 0..count {
+            // Shorter blocks do not gain from a copy, as in `to_tensor`.
+            if block >= 4 { data.items.copy_from_slice(data.len(), xs, i * block, block) }
+            else { for j in 0..block { data.push(xs[i * block + j]) } }
+        }
+    }
+    data
+}
+
+/// Repeat the whole array, with one count per axis. The counts line up with the last axes.
+/// Missing counts are 1, and more counts than axes add leading axes, as in `np.tile`.
+pub fn View.tile<T: Element + Copy + std.Storable>(v: View<T>, counts: [u64]) -> Tensor<T> fails { Error } {
+    let rank = std.num.max(v.rank(), counts.len())
+    let (new, whole) = (rank - v.rank(), rank - counts.len())
+    let sizes = Vec.with_capacity<u64>(rank)
+    for i in 0..rank {
+        let size: u64 = if i < new { 1 } else { v.shape()[i - new] }
+        let count: u64 = if i < whole { 1 } else { counts[i - whole] }
+        sizes.push(repeated_size(size, count)?)
+    }
+    if volume(sizes)? == 0 { return Tensor { data: [], dims: sizes } }
+    // From the last axis to the first, so that each axis repeats blocks that are already complete.
+    let data = v.to_tensor().into_vec()
+    let block: u64 = 1
+    let i = rank
+    while i > 0 {
+        i -= 1
+        let count: u64 = if i < whole { 1 } else { counts[i - whole] }
+        if count != 1 { data = repeat_blocks(data, block * (sizes[i] / count), count) }
+        block *= sizes[i]
+    }
+    Tensor { data, dims: sizes }
+}
+
+priv fn repeated_size(size: u64, count: u64) -> u64 fails { Error } {
+    if count != 0 && size > std.u64.MAX / count { fail .ShapeOverflow }
+    size * count
+}
+
+/// Move every position along an axis by `shift`, toward the end if it is positive. What leaves one end comes in at the other.
+pub fn View.roll<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, shift: i64) -> Tensor<T> fails { Error } {
+    let at = axis_index(axis, v.rank())?
+    let size = v.shape()[at].to_i64()
+    if v.is_empty() { return v.to_tensor() }
+    let rest = shift % size
+    let first = if rest > 0 { size - rest } else { -rest }
+    if first == 0 { return v.to_tensor() }
+    concatenate([v.slice(axis, Slice { start: .Some(first) })?, v.slice(axis, Slice { stop: .Some(first) })?], axis)?
+}
+
+/// Divide an axis into `parts` views of equal size, in order and without copying.
+/// Fails with `UnevenSplit` if the axis does not divide evenly or `parts` is 0.
+pub fn View.split<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, parts: u64) -> Vec<View<T>> fails { Error } {
+    let at = axis_index(axis, v.rank())?
+    let size = v.shape()[at]
+    if parts == 0 || size % parts != 0 { fail .UnevenSplit { axis: at, size, parts } }
+    let width = (size / parts).to_i64()
+    let out = Vec.with_capacity<View<T>>(parts)
+    for i in 0..parts.to_i64() { out.push(v.slice(axis, Slice { start: .Some(i * width), stop: .Some((i + 1) * width) })?) }
+    out
+}

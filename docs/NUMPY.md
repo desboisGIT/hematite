@@ -100,13 +100,15 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 14 | `np.column_stack([x, y])` | `hematite.stack([p.view(), q.view()], 1)?` | For vectors. Matrices need concatenation along axis 1. |
 | 30 | `np.hstack([a, b])` | `hematite.concatenate([t.view(), u.view()], 1)?` | For matrices. Vectors join on axis 0. |
 | 33 | `np.vstack([a, b])` | `hematite.concatenate([t.view(), u.view()], 0)?` | For matrices. Stack vectors on a new axis. |
-| 53 | `np.repeat(x, 2)` | `x.take(0, [0, 0, 1, 1])?` | Explicit positions for this vector. Copies. |
+| 53 | `np.repeat(x, 2)` | `x.repeat(0, 2)?` | Always takes an axis. One count for every position. Copies. |
 | 65 | `np.stack([a, b])` | `hematite.stack([t.view(), u.view()])?` | Copies equal shapes along a new axis. Default is 0. |
-| 77 | `np.tile(x, 2)` | `hematite.concatenate([p.view(), p.view()])?` | Two copies of a vector. No repetition counts. |
+| 77 | `np.tile(x, 2)` | `x.tile([2])?` | One count per axis, lined up with the last axes. Copies. |
 | 78 | `np.append(a, b, axis=0)` | `hematite.concatenate([t.view(), u.view()], 0)?` | Copies. NumPy flattens if you omit the axis. |
 | 80 | `np.meshgrid(x, y)` | [#110](https://github.com/desboisGIT/hematite/issues/110) | No coordinate grid builder. |
 | 81 | `np.ix_([0, 1], [1])` | Left out | Call `take` once for each axis. |
 | 91 | `np.pad(a, 1)` | [#109](https://github.com/desboisGIT/hematite/issues/109) | No general border padding. |
+| – | `np.roll(x, 3)` | `x.roll(0, 3)?` | Always takes one axis. Copies. |
+| – | `np.split(a, 2)[1]` | `a.split(0, 2)?[1]` | Equal parts only. Borrows. For other cuts, use `slice`. |
 
 ## Math on each element
 

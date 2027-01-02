@@ -33,6 +33,7 @@ pub enum Error {
     UnknownNode,
     NotOneValue { size: u64 },
     WindowSize { axis: u64, window: u64, size: u64 },
+    UnevenSplit { axis: u64, size: u64, parts: u64 },
     InvalidSafetensors,
     UnsupportedSafetensors,
     EinsumText { at: u64 },

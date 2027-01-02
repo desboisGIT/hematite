@@ -4220,3 +4220,12 @@ is multiplied by H in the next step.
 | Max | zeros | 5,746 | 147 | 108 | 5,855 | 121 | 213 |
 
   NumPy's L2 norm of a whole array is a BLAS dot product without scaling. It gives 0 for values near 1e-170.
+
+## 2027-01-02 · Repeat, tile, roll and split (#154)
+
+- `repeat` and `tile` share one loop that copies each block of a dense array `count` times. `repeat` needs it once.
+  `tile` runs it from the last axis to the first, so the outer axes copy blocks that are already complete.
+  Each size is checked before it is multiplied, and the whole shape before memory is reserved.
+- `roll` joins two slices. The shift is reduced first, so `i64.MIN` is as good as any other.
+- **New error variant.** `UnevenSplit` gives the axis, its size and the number of parts. `split` refuses uneven parts like `np.split`, not like `np.array_split`.
+- Not measured against NumPy. Blocks of fewer than 4 values are copied one by one, for example when `repeat` works on the last axis.
