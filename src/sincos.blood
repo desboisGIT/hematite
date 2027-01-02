@@ -42,14 +42,13 @@ priv fn trig_series(z: simd<f64, 4>) -> (simd<f64, 4>, simd<f64, 4>) {
 
 @inline(always)
 priv fn trig_angle(x: simd<f64, 4>, cosine: bool) -> Angle {
-    let ax = std.simd.f64x4.abs(x)
     let shift = wide_constant(if cosine { 6755399441055745.0f64 } else { 6755399441055744.0 })
-    let t = std.simd.f64x4.fma(ax, wide_constant(0.6366197723675814), shift)
+    let t = std.simd.f64x4.fma(x, wide_constant(0.6366197723675814), shift)
     let n = t - shift
 
     // The first subtraction is exact. The middle part has 35 bits, so
     // n times it is exact too. Carry the rounding error into the series.
-    let h = std.simd.f64x4.fma(n, wide_constant(-1.5707963267948966), ax)
+    let h = std.simd.f64x4.fma(n, wide_constant(-1.5707963267948966), x)
     let mid = n * wide_constant(-6.123233995707727e-17)
     let r = h + mid
     let lo = std.simd.f64x4.fma(n, wide_constant(-2.9038559739793605e-28), (h - r) + mid)
@@ -61,7 +60,7 @@ priv fn trig_angle(x: simd<f64, 4>, cosine: bool) -> Angle {
 
 @inline(always)
 priv fn trig_core(x: simd<f64, 4>, cosine: bool) -> simd<f64, 4> {
-    let Angle { t, r, lo, z, p, q } = trig_angle(x, cosine)
+    let Angle { t, r, lo, z, p, q } = trig_angle(std.simd.f64x4.abs(x), cosine)
     let half = wide_constant(-0.5)
     let ds = std.simd.f64x4.fma(half * z, lo, lo)
     let s = r + std.simd.f64x4.fma(r * z, p, ds)
@@ -112,14 +111,15 @@ priv impl Curve for Tan {
         let v = std.simd.f64x4.fma(half * r, r, one - w) + std.simd.f64x4.fma(z * z, q, (wide_constant(0.0) - r) * lo)
         let c = w + v
         let cl = (w - c) + v
-        // sin(x) / cos(x), with the quotient corrected once.
-        let next = t + one
-        let sign = 0x8000000000000000u64
-        let top = trig_pick(t, s, c, x, sign)
-        let low = trig_pick(next, s, c, x, 0)
+        // Odd quadrants use -cos/sin. Correct the quotient with both rounding errors.
+        let odd = (std.simd.f64x4.to_bits(t) & std.simd.u64x4.splat(1)) > std.simd.u64x4.splat(0)
+        let top = std.simd.f64x4.select(odd, std.simd.f64x4.neg(c), s)
+        let low = std.simd.f64x4.select(odd, s, c)
+        let top_lo = std.simd.f64x4.select(odd, std.simd.f64x4.neg(cl), sl)
+        let low_lo = std.simd.f64x4.select(odd, sl, cl)
         let y = top / low
-        let rest = std.simd.f64x4.fma(y, wide_constant(0.0) - low, top) + trig_pick(t, sl, cl, x, sign)
-        let fixed = y + std.simd.f64x4.fma(y, wide_constant(0.0) - trig_pick(next, sl, cl, x, 0), rest) / low
+        let rest = std.simd.f64x4.fma(y, std.simd.f64x4.neg(low), top) + top_lo
+        let fixed = y + std.simd.f64x4.fma(y, std.simd.f64x4.neg(low_lo), rest) / low
         // The correction loses the sign of zero.
         Lanes { y: std.simd.f64x4.select(x == wide_constant(0.0), x, fixed), usual }
     }

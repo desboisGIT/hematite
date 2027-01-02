@@ -6,13 +6,12 @@ priv struct Power {
     exponent: f64
     // The sign of the result for negative x. NaN if the exponent is not an integer, which makes the result NaN.
     sign: f64
-    single: bool
 }
 
-priv fn power(exponent: f64, single: bool) -> Power {
+priv fn power(exponent: f64) -> Power {
     let half = exponent * 0.5
     let sign = if exponent.floor() != exponent { std.f64.NAN } else if half.floor() == half { 1.0 } else { -1.0 }
-    Power { exponent, sign, single }
+    Power { exponent, sign }
 }
 
 // exponent * log(x) as a sum of two numbers, for a positive normal x.
@@ -80,27 +79,41 @@ priv fn power_exp(h: simd<f64, 4>, lo: simd<f64, 4>) -> simd<f64, 4> {
     (y + std.simd.f64x4.fma(rest, s, std.simd.f64x4.fma(z, p, (one - y) + r))) * exp_scales(t)
 }
 
+@inline(always)
+priv fn power_result(k: Power, single: bool, x: simd<f64, 4>, h: simd<f64, 4>, y: simd<f64, 4>) -> Lanes {
+    // With |exponent| <= 4, bases in [2^-30, 2^30] give normal f32 results.
+    let safe = (x >= wide_constant(9.313225746154785e-10)) & (x <= wide_constant(1073741824.0))
+    if k.exponent.abs() <= 4.0 && std.simd.boolx4.all(safe) { return Lanes { y, usual: safe } }
+    let size = std.simd.f64x4.abs(x)
+    let signed = std.simd.f64x4.select(x > wide_constant(0.0), y, y * wide_constant(k.sign))
+    let normal = (size >= wide_constant(2.2250738585072014e-308)) & (size < wide_constant(std.f64.INFINITY))
+    let usual = normal & (std.simd.f64x4.abs(h) <= wide_constant(708.0))
+    if single {
+        // The short logarithm cannot decide rounding near the overflow boundary.
+        let limit = wide_constant(3.4028235677973366e38)
+        usual = usual & (std.simd.f64x4.abs(y - limit) > wide_constant(3.4e32))
+    }
+    Lanes { y: signed, usual }
+}
+
 priv impl Curve for Power {
     @inline(always)
     fn four(k: Power, x: simd<f64, 4>) -> Lanes {
-        let size = std.simd.f64x4.abs(x)
-        let exponent = wide_constant(k.exponent)
-        let (h, y) = if k.single {
-            let h = exponent * log_short(size, wide_constant(-0.0))
-            (h, exp_short(h))
-        } else {
-            let (h, lo) = power_log(size, exponent)
-            (h, power_exp(h, lo))
-        }
-        let signed = std.simd.f64x4.select(x > wide_constant(0.0), y, y * wide_constant(k.sign))
-        let normal = (size >= wide_constant(2.2250738585072014e-308)) & (size < wide_constant(std.f64.INFINITY))
-        let usual = normal & (std.simd.f64x4.abs(h) <= wide_constant(708.0))
-        if k.single {
-            // Half a unit above the largest f32, results round to infinity. The short logarithm cannot decide that close to it.
-            let limit = wide_constant(3.4028235677973366e38)
-            usual = usual & (std.simd.f64x4.abs(y - limit) > wide_constant(3.4e32))
-        }
-        Lanes { y: signed, usual }
+        let (h, lo) = power_log(std.simd.f64x4.abs(x), wide_constant(k.exponent))
+        power_result(k, false, x, h, power_exp(h, lo))
     }
     fn scalar(k: Power, x: f64) -> f64 { x.pow(k.exponent) }
+}
+
+@derive(Copy)
+priv struct ShortPower { k: Power }
+
+priv impl Curve for ShortPower {
+    @inline(always)
+    fn four(s: ShortPower, x: simd<f64, 4>) -> Lanes {
+        let h = wide_constant(s.k.exponent) * log_short(std.simd.f64x4.abs(x), wide_constant(-0.0))
+        let y = exp_short(h)
+        power_result(s.k, true, x, h, y)
+    }
+    fn scalar(s: ShortPower, x: f64) -> f64 { x.pow(s.k.exponent) }
 }

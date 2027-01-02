@@ -4072,3 +4072,56 @@ f32 `exp`, `log` and `log1p` kept their time.
 | log f64 | 1,311.4 | 1,062.7 | 537.0 | 1.98 |
 | exp f64 | 803.0 | 651.0 | 562.6 | 1.16 |
 | log1p f64 | 1,530.0 | 1,218.1 | 609.9 | 2.00 |
+
+## 2027-01-02 · General powers of positive values
+
+On the Apple M4, pow(3) took 2.22 ms in f32 and 4.82 ms in f64.
+Replacing the log with the input gave 1.20 and 1.51 ms. Omitting
+the exponential gave 1.40 and 3.16 ms. Dropping sign and range
+handling gave 1.57 and 4.41 ms. No lane needed the scalar function.
+The loop already stored four values together.
+
+Choose the precision once per array. For four bases in [2^-30, 2^30]
+and an exponent in [-4, 4], results lie in [2^-120, 2^120]. Skip the
+sign and overflow checks there. Keep both series and all corrections.
+A shared helper for both series left a call to power_log in the loop
+and took 5.29 ms in f64. Sharing only the result checks avoided it.
+
+Blood 0.0.30 release, one thread. Use benchmarks/functions.blood with
+pow(3) and pow(0.7) on 1024 squared values from 0.01 to 12.40.
+Minimum ms per allocating call in four alternating pairs. Each run
+had four warm-ups and nine samples of eight calls.
+
+| Exponent | f32 c604faa | f32 new | f64 c604faa | f64 new |
+|---|---:|---:|---:|---:|
+| 3 | 2.183 | 1.617 | 4.851 | 4.493 |
+| 0.7 | 2.202 | 1.623 | 4.910 | 4.554 |
+
+With make check-curves, the largest errors stayed at 0.501893 and
+0.501897 ulp for f32 powers 3 and 0.7, and 0.622156 ulp for f64.
+All 200,000 f64 results from job 9 matched the old bits.
+
+## 2027-01-02 · One quadrant test for f64 tangent
+
+On the same M4, f64 tan took 2.62 ms. Replacing the second division
+with multiplication gave 2.52 ms. Omitting both series gave 2.04 ms.
+Skipping quadrant selection gave 2.09 ms. Keep both divisions and
+series. Reduce the signed angle as in f32. The low bit of the quadrant
+now selects sin/cos or -cos/sin for both parts of the quotient.
+
+With the same inputs and four alternating pairs as pow above, the
+minimum fell from 2.601 to 2.287 ms. Job 11 matched all 200,000 old
+results bit for bit. The largest error in make check-curves stayed
+at 0.691268 ulp.
+
+Both changes on a rented and shared AMD EPYC 4565P, one fixed core, median µs of 36 samples in four alternating passes at 1024 squared
+([raw samples](../benchmarks/results/amd-epyc-4565p-pow-tan.json)). f64 powers hardly gain there: their time is in the long logarithm.
+All f32 inputs to the powers 0.7 and -1.3 gave the same largest errors before and after, and 200,000 f64 results of `pow` and of `tan` the same bits.
+
+| Function | c604faa | New | NumPy 2.6.0 | New / NumPy |
+|---|---:|---:|---:|---:|
+| pow 3 f32 | 2,035.8 | 1,455.0 | 811.2 | 1.79 |
+| pow 0.7 f32 | 2,035.0 | 1,443.4 | 815.9 | 1.77 |
+| pow 3 f64 | 4,031.4 | 4,015.3 | 1,261.1 | 3.18 |
+| pow 0.7 f64 | 4,049.6 | 3,983.8 | 1,255.7 | 3.17 |
+| tan f64 | 2,048.2 | 1,808.8 | 747.2 | 2.42 |

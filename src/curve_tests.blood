@@ -78,6 +78,19 @@ test "math lanes agree with one value at a time in every layout" (seed: u64, mut
     }
 }
 
+test "positive power blocks match single values and mixed lanes" (seed: u64, mut t: std.Tape) {
+    let rng = std.rand.seeded(seed)
+    let xs = Vec.with_capacity<f64>(40)
+    for i in 0..8 + t.pick(24) { xs.push(0.01 + rng.unit() * 12.39) }
+    for x in [9.313225746154785e-10f64, 1073741824.0, -1.0, 0.0] { xs.push(x) }
+    let a = Tensor.from_vec<f64>([xs.len()], move xs)?
+    let b = a.view().convert<f64, f32>()
+    for exponent in [3.0f64, 0.7, -4.0, 4.0] {
+        check_curve_slices(a.view(), .Pow { exponent })?
+        check_curve_slices(b.view(), .Pow { exponent })?
+    }
+}
+
 test "every edge value goes through every position of the lanes" {
     for shift in 0..8 {
         let xs = Vec.with_capacity<f64>(48)
@@ -162,6 +175,21 @@ test "f32 powers round correctly next to the largest f32" {
             assert got.is_infinite() == want.is_infinite()
         }
     }
+}
+
+test "f64 tangent lanes agree at signed quadrant boundaries" (seed: u64, mut t: std.Tape) {
+    let rng = std.rand.seeded(seed)
+    let xs = Vec.with_capacity<f64>(24)
+    let n = 1 + t.pick(5215)
+    for angle in [n.to_f64() * 1.5707963267948966, (n.to_f64() - 0.5) * 1.5707963267948966] {
+        for j in 0..5 {
+            let x = std.f64.from_bits(angle.to_bits() - 2 + j)
+            xs.push(x)
+            xs.push(-x)
+        }
+    }
+    for i in 0..rng.next() % 4 { xs.push(rng.unit()) }
+    check_curve_slices(View.from_slice<f64>([xs.len()], xs)?, .Tan)?
 }
 
 test "f32 expm1 log1p and tan stay within one ulp near reductions and poles" (seed: u64, mut t: std.Tape) {

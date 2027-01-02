@@ -275,7 +275,9 @@ priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Te
             if exponent == 2.0 { return power_special(v, false) }
             if exponent == 1.0 { return v.to_tensor() }
             if exponent == -1.0 { return power_special(v, true) }
-            return curve(v, power(exponent, single))
+            let k = power(exponent)
+            if single { return curve(v, ShortPower { k }) }
+            return curve(v, k)
         },
         _ => {}
     }
