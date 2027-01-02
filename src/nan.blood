@@ -254,6 +254,25 @@ pub fn View.nan_reduce<T: Element + Copy + std.Storable>(v: View<T>, op: Reducti
     })
 }
 
+// A short final row of columns would otherwise gather 16 values, repeating the last one.
+// Overlap the last four columns and emit only the ones we have not added yet.
+priv fn present_tail<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, op: Reduction, mut data: Vec<T>) {
+    let one = std.simd.f64x4.splat(1.0)
+    while data.len() < g.count {
+        let j = std.num.min(data.len(), g.count - 4)
+        let s = four_sums()
+        let count = std.simd.f64x4.splat(0.0)
+        for i in 0..g.size {
+            let x = load_columns(v, g, i, j)
+            accept_four(mut s, or_zero(x, x))
+            if op == .Mean { count = count + or_zero(x, one) }
+        }
+        let result = s.total + s.correction
+        if op == .Mean { result = result / count }
+        for x in result.to_array()[data.len() - j..] { data.push(Element.narrow<T>(x)) }
+    }
+}
+
 /// Like reduce_axis, but leaves NaN out. In a group where every value is NaN, .Sum gives +0 and the others give NaN.
 pub fn View.nan_reduce_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, op: Reduction, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
     let g = groups(v, axis, dims)?
@@ -268,6 +287,10 @@ pub fn View.nan_reduce_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: 
         }
     }
     while data.len() < g.count {
+        if !extreme && g.count - data.len() < 16 && adjacent_columns(v, g, axis) {
+            present_tail(v, g, op, mut data)
+            break
+        }
         let s = sixteen_groups(v, g, data.len())
         let out = if extreme { present_extremes(v, s, op) } else { present_sums(v, s, op) }
         for x in out[0..std.num.min(16, g.count - data.len())] { data.push(Element.narrow<T>(x)) }

@@ -4125,3 +4125,39 @@ All f32 inputs to the powers 0.7 and -1.3 gave the same largest errors before an
 | pow 3 f64 | 4,031.4 | 4,015.3 | 1,261.1 | 3.18 |
 | pow 0.7 f64 | 4,049.6 | 3,983.8 | 1,255.7 | 3.17 |
 | tan f64 | 2,048.2 | 1,808.8 | 747.2 | 2.42 |
+
+## 2027-01-02 · Sums of tall columns and missing values
+
+Ryzen 7 7700X, Linux, Blood 0.0.30 release and NumPy 2.6.0. One thread on CPU 5 at nice 19.
+We ran the full survey and twelve programs three times each. We alternated 057a237 and this version.
+The table gives the median of the three run medians in µs. Each survey run took seven samples.
+Both reductions use axis 0. All twelve programs agreed with NumPy.
+
+| Call | Type | 128² before | After | NumPy | 1024² before | After | NumPy |
+|---|---|---:|---:|---:|---:|---:|---:|
+| sum | f32 | 1.43 | 1.43 | 2.56 | 164.31 | 98.14 | 71.16 |
+| mean | f32 | 1.43 | 1.43 | 4.49 | 165.12 | 97.70 | 74.96 |
+| sum | f64 | 2.90 | 2.09 | 3.63 | 194.37 | 149.15 | 85.24 |
+| mean | f64 | 2.89 | 2.08 | 4.99 | 193.54 | 148.96 | 87.62 |
+
+- **Memory order.** On 1024² f32 values the sum read 64 bytes and moved 4096 bytes down. At 256 rows or more we read 128 bytes at each stop. That takes 32 passes down the matrix instead of 64.
+- **Length checks.** The old f32 sum had two bounds branches per row of 16 values in the machine code. One slice now covers 32. Each half still checks its rounding bound. Only a half that fails the check is read again with compensation.
+- **Cache.** We tried keeping totals and largest magnitudes for all 1024 columns. Those arrays take 12 KiB of the 32 KiB L1 cache. Updating both on every row took 162 µs. Taking two or four rows together in narrower blocks took 105 and 102 µs. Eight took 90 µs but required eight copies of the loop body. The two groups of 16 took 97 µs in the same probe.
+- **Compensation.** Each f64 value still needs seven additions or subtractions. We use fused operations for three subtractions. Multiplication by -1 is exact. This shares the work between the add and multiply units without changing the order or the lost digits.
+- **Rows per pass.** Saving the f64 totals and corrections every 8 to 128 rows took 192 to 203 µs against 192 without those stops. Fused subtractions alone took 217 µs. Instead we keep 4 KiB of totals and corrections for 256 columns. Four rows share each load of the totals. Two, four and eight rows took 167, 149 and 167 µs. With four rows, blocks of 64 and 128 columns took 229 and 176 µs. We use this loop from 256 rows and 256 columns on.
+- **Missing values.** The column mean in `components` gathered 16 values from each row of ten. It read the last value seven times. Short groups now load four neighbours at once and overlap the last four if needed. The program went from 47.93 to 45.19 µs. NumPy took 59.72 µs.
+
+We tried two more changes in the same measurements. They helped on the Ryzen and were slower on the Apple M4, so we dropped both.
+Blood cannot choose code by processor.
+
+| Change | Ryzen | M4 |
+|---|---|---|
+| Column maxima with eight vectors per visit on tall matrices | 128² f32 1.30 to 0.78 µs, 1024² f64 174.5 to 139.9 | 128² f32 0.84 to 2.92 µs, 1024² f64 128.3 to 270.9 |
+| f64 normal draws that try four pairs at a time | 1024² 8141 to 6457 µs | 1024² 4081 to 4741 µs |
+
+Two calls with constant widths instead of a variable one still took 1.9 µs for the first M4 row. The lanes stay in memory there.
+The sums and means that we kept take the same time on the M4, within 2%. Means of ten columns that skip NaN take about three quarters of their time.
+
+Generated tests compare both types with scalar loops. They cover empty shapes, offsets, reversed and repeated rows, tails, signed zeros, NaN and infinity.
+
+On the Ryzen, with the two dropped changes still in, no program slowed by more than 5%. In the full survey 40 of the cases did, 36 of them on 8² calls. None did in isolation.
