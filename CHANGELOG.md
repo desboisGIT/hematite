@@ -5,6 +5,7 @@
 - If you match every `hematite.Error`, add a case for `UnevenSplit`.
 - Repeat values along an axis with `repeat`, repeat a whole array with `tile`, move values around the end of an axis with `roll` and divide an axis into equal views with `split`.
   By [@danyalyrn](https://github.com/danyalyrn).
+- List where a mask is true with `flatnonzero` and `nonzero`. By [@Nitjsefnie](https://github.com/Nitjsefnie).
 
 ## v0.6.1 · Norms, triangular systems and faster math
 
