@@ -56,6 +56,9 @@ def corpus(seed, rounds):
                        ("mul", np.multiply), ("div", np.divide),
                        ("maximum", np.maximum), ("minimum", np.minimum)):
             yield case(op, a, fn(a[1], b[1]), b)
+        for op, fn in (("logical_and", np.logical_and), ("logical_or", np.logical_or), ("logical_xor", np.logical_xor)):
+            yield case(op, a, fn(a[1] > 0, b[1] > 0).astype(np.uint64), b, check="uint")
+        yield case("logical_not", a, np.logical_not(a[1] > 0).astype(np.uint64), check="uint")
 
         dims = [1 + choose(5) for _ in range(1 + choose(4))]
         axis = choose(2 * len(dims)) - len(dims)

@@ -22,6 +22,7 @@ passing test with the same name in
 | `if !x[i].is_finite() { 0.0 } else { x[i] }` | `x.is_finite().where(x, zero)?` | replace bad values |
 | `if x[i] > 0.0 { x[i] } else { 0.0 }` | `x.maximum(zero)?` | replace negative values with zero |
 | `if x[i] > limit { n += 1 }` | `x.compare(.Gt, limit)?.count_true()` | count values above a limit |
+| `if x[i] > low && x[i] < high { n += 1 }` | `x.compare(.Gt, low)?.and(x.compare(.Lt, high)?)?.count_true()` | count values inside a range |
 | `total += x[i]; t[i] = total` | `x.cumsum()?` | running total |
 | `total += w[i] * x[i]; weight += w[i]`, then `total / weight` | `x.average(w)?`, or `x.average_axis(1, w)?` for each row of a table | weighted average |
 | `area += (t[i + 1] - t[i]) * (x[i] + x[i + 1]) / 2.0` | `x.trapezoid_axis_at(0, t)?`, or `x.trapezoid_axis(0, step)?` for equal steps | area under measured points |

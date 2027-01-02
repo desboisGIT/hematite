@@ -206,3 +206,85 @@ test "compare and where match individual values and bits across rows and tails" 
     generated_mask_rows<f32>(mut t)?
     generated_mask_rows<f64>(mut t)?
 }
+
+test "and, or, xor and not follow their truth tables" {
+    let a = Mask.from_vec([4], [false, false, true, true])?
+    let b = Mask.from_vec([4], [false, true, false, true])?
+    assert a.and(b)?.as_slice().to_vec() == [false, false, false, true]
+    assert a.or(b)?.as_slice().to_vec() == [false, true, true, true]
+    assert a.xor(b)?.as_slice().to_vec() == [false, true, true, false]
+    assert a.not().as_slice().to_vec() == [true, true, false, false]
+}
+
+test "combined masks broadcast in both directions" {
+    let column = Mask.from_vec([2, 1], [true, false])?
+    let row = Mask.from_vec([3], [true, false, true])?
+    for m in [column.and(row)?, row.and(column)?] {
+        assert m.shape().to_vec() == [2, 3]
+        assert m.as_slice().to_vec() == [true, false, true, false, false, false]
+    }
+    for m in [column.or(row)?, row.or(column)?] {
+        assert m.as_slice().to_vec() == [true, true, true, true, false, true]
+    }
+    for m in [column.xor(row)?, row.xor(column)?] {
+        assert m.as_slice().to_vec() == [false, true, false, true, false, true]
+    }
+    let wide = Mask.from_vec([2], [true, false])?
+    assert (try wide.and(row)) is .Err(.Broadcast)
+    assert (try wide.or(row)) is .Err(.Broadcast)
+    assert (try row.xor(wide)) is .Err(.Broadcast)
+}
+
+test "combined masks accept scalars and empty masks" {
+    let yes = Mask.from_vec([], [true])?
+    let no = Mask.from_vec([], [false])?
+    assert yes.and(no)?.shape().len() == 0
+    assert !yes.and(no)?.get([])? && yes.or(no)?.get([])? && yes.xor(no)?.get([])?
+    assert no.not().get([])? && no.not().shape().len() == 0
+    let row = Mask.from_vec([2], [true, false])?
+    assert yes.xor(row)?.as_slice().to_vec() == [false, true]
+    assert row.and(no)?.count_true() == 0
+
+    let empty = Mask.from_vec([0, 2], [])?
+    for m in [empty.and(row)?, row.or(empty)?, empty.xor(yes)?, empty.not()] {
+        assert m.shape().to_vec() == [0, 2] && m.len() == 0
+    }
+    assert (try empty.and(Mask.from_vec([3], [true, true, true])?)) is .Err(.Broadcast)
+}
+
+priv fn random_mask(dims: [u64], mut t: std.Tape) -> Mask fails { Error } {
+    let shape: Vec<u64> = []
+    let count: u64 = 1
+    for d in dims {
+        let n: u64 = if t.pick(3) == 0 { 1 } else { d }
+        shape.push(n)
+        count *= n
+    }
+    let data: Vec<bool> = []
+    for _ in 0..count { data.push(t.pick(2) == 1) }
+    Mask.from_vec(shape, data)?
+}
+
+priv fn repeated(m: Mask, i: u64, j: u64, k: u64) -> bool fails { Error } {
+    let s = m.shape()
+    m.get([(i % s[0]).to_i64(), (j % s[1]).to_i64(), (k % s[2]).to_i64()])?
+}
+
+test "combined masks match a lookup of each broadcast value" (seed: u64, mut t: std.Tape) {
+    for _ in 0..8u64 {
+        let dims = [1 + t.pick(3), 1 + t.pick(3), 1 + t.pick(20)]
+        let a = random_mask(dims, mut t)?
+        let b = random_mask(dims, mut t)?
+        let both = a.and(b)?
+        let either = a.or(b)?
+        let one = a.xor(b)?
+        let out = both.shape()
+        for i in 0..out[0] { for j in 0..out[1] { for k in 0..out[2] {
+            let x = repeated(a, i, j, k)?
+            let y = repeated(b, i, j, k)?
+            assert repeated(both, i, j, k)? == (x && y)
+            assert repeated(either, i, j, k)? == (x || y)
+            assert repeated(one, i, j, k)? == (x != y)
+        } } }
+    }
+}

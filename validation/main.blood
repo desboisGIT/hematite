@@ -56,6 +56,10 @@ priv fn encode_mask(m: hematite.Mask) -> Output {
     Output { shape: m.shape().to_vec(), bits }
 }
 
+priv fn positive(v: hematite.View<f64>) -> hematite.Mask fails { hematite.Error } {
+    v.compare(.Gt, hematite.Tensor.scalar<f64>(0.0).view())?
+}
+
 priv fn encode_indices(p: hematite.Indices) -> Output {
     Output { shape: p.shape().to_vec(), bits: p.as_slice().to_vec() }
 }
@@ -75,6 +79,10 @@ priv fn evaluate(c: Case) -> Output needs { blas.Blas } fails { hematite.Error, 
         "le" => return encode_mask(a.compare(.Le, b)?),
         "gt" => return encode_mask(a.compare(.Gt, b)?),
         "ge" => return encode_mask(a.compare(.Ge, b)?),
+        "logical_and" => return encode_mask(positive(a)?.and(positive(b)?)?),
+        "logical_or" => return encode_mask(positive(a)?.or(positive(b)?)?),
+        "logical_xor" => return encode_mask(positive(a)?.xor(positive(b)?)?),
+        "logical_not" => return encode_mask(positive(a)?.not()),
         "argmin" => return encode_indices(a.argmin_axis(c.axis, dims)?),
         "argmax" => return encode_indices(a.argmax_axis(c.axis, dims)?),
         "argsort" => return encode_indices(a.argsort(c.axis)?),
