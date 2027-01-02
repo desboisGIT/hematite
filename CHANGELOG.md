@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Faster f64 `log` with the same result bits.
 - `Tensor.linspace` fills eight values at a time and keeps the same bits.
 - f32 `expm1`, `log1p` and `tan` are 1.4 to 2.0 times as fast as before on an Apple M4, and 1.7 to 2.7 times on an AMD EPYC server. The last digit of f32 results can change.
 - Combine masks with `and`, `or`, `xor` and `not`, slice several axes in one call with `slices`, borrow a `diagonal` and add it up with `trace`.

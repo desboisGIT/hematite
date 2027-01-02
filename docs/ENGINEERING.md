@@ -4038,3 +4038,26 @@ Apple M4, Blood 0.0.30 release. Run survey jobs 52 and 12 at 1024 squared
 in five alternating pairs. Take the minimum time per call over seven
 samples per run. Job 52 went from 563.3 to 209.2 µs in f32 and from
 493.8 to 198.7 µs in f64.
+
+## 2027-01-02 · Stores and exponent conversion in f64 log
+
+The M4 loop checked and stored each lane separately. Copying four
+results to one slice gave a single pair of vector stores. It brought
+the minimum from 1.690 to 1.564 ms on its own. Put the exponent bits
+in the fraction of 2^52 and subtract 2^52 + 1023. This was about even
+on M4. It should help AVX2, which lacks packed u64 to f64 conversion.
+We did not time x86.
+
+Same setup as linspace above, job 12, before and after both changes.
+The five minima were 1.742, 1.720, 1.719, 1.715 and 1.713 ms before,
+and 1.624, 1.608, 1.513, 1.616 and 1.633 ms after. The polynomial and
+rounding stayed the same. With `make check-log LOG_COUNT=1000000`,
+all 49,505 sampled f64 results matched bit for bit. The largest error
+against Decimal was 0.63908768 ulp both times.
+
+A shorter series in s = (m − 1) / (m + 1) took 1.403 ms. Using
+r − r²/2 + s(r²/2 + 2s² Q(s²)) raised the peak to 0.65044172 ulp.
+Correcting the division and using 2 atanh(s) took 1.528 ms and gave
+0.52896193 ulp but changed fixed log and random results. We dropped
+both. Keeping the lane mask until the end and growing the output
+without a zero fill gave no clear gain over the slice copy.
