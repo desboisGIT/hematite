@@ -11,6 +11,7 @@ Use `t.view().reshape([4])?` for a borrowed view. `t.reshape([4])?` changes the 
 
 - `a` and `b` are views of matrices `t` and `u`. The tests use `[[4, 1], [1, 3]]` and `[[2, 3], [4, 5]]`.
 - `x` and `y` are views of vectors `p` and `q`, with values `[-2, 1]` and `[2, 5]`. The flat buffer `values` holds the same numbers as `x`.
+- `grid` is the matrix `np.arange(12.).reshape(3, 4)`.
 - `s` is a scalar view, `c` a column view, `z` a view with nonfinite values and `m` a boolean mask.
   The tests supply a local random stream `rng` and the reference BLAS provider.
 
@@ -36,6 +37,7 @@ The ranks below count calls of the 100 most used functions, so these have none. 
 | – | `a[1]` | `a.select(0, 1)?` | A view without that axis. |
 | – | `a[:, 1]` | `a.select(1, 1)?` | A view without that axis. |
 | – | `x[::-1]` | `x.slice(0, hematite.Slice { step: -1 })?` | One axis for each call. Set `start` and `stop` with `.Some(1)`. Borrows. |
+| – | `grid[1:-1, 2:]` | `grid.slices([hematite.Slice { start: .Some(1), stop: .Some(-1) }, hematite.Slice { start: .Some(2) }])?` | One `Slice` for each axis, from the first. Later axes stay whole. Borrows. |
 | – | `a[[1, 0]]` | `a.take(0, [1, 0])?` | Copies the rows. |
 | – | `a[m]` | `a.keep(0, m)?` | A mask of rows. Copies. |
 

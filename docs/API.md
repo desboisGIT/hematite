@@ -124,6 +124,7 @@ metadata and copies no element data. Prepare views once for repeated work.
 | Transform | Behavior |
 |---|---|
 | `v.slice(axis, spec)?` | Keep the axis. Interpret `hematite.Slice` with optional signed `start` and `stop`, and signed `step` defaulting to 1. |
+| `v.slices(specs)?` | Slice several axes in one call, with one `Slice` per axis from the first. Later axes stay whole. More slices than axes return `.Rank`. |
 | `v.select(axis, index)?` | Fix a coordinate and drop its axis. |
 | `v.permute(order)?` | Output axis i is input axis order[i]. Include every axis exactly once. |
 | `v.transpose()?` | Swap the last two axes. Requires rank at least two. |

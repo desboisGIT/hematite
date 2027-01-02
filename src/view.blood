@@ -35,6 +35,14 @@ pub fn View.slice<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, s: Sl
     View { data: v.data, layout }
 }
 
+/// Slice several axes in one call, with one Slice per axis from the first. Later axes stay whole.
+pub fn View.slices<T: Element + Copy + std.Storable>(v: View<T>, slices: [Slice]) -> View<T> fails { Error } {
+    if slices.len() > v.rank() { fail .Rank { expected: v.rank(), actual: slices.len() } }
+    let out = View { data: v.data, layout: v.layout.clone() }
+    for i in 0..slices.len() { out = out.slice(i.to_i64(), slices[i])? }
+    out
+}
+
 /// Fix one coordinate and drop its axis, e.g. select(0, -1) takes the last row.
 pub fn View.select<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, index: i64) -> View<T> fails { Error } {
     let i = axis_index(axis, v.rank())?

@@ -119,6 +119,13 @@ test "numpy x[::-1]" {
     close(got.to_tensor().as_slice(), [1.0, -2.0])
 }
 
+test "numpy grid[1:-1, 2:]" {
+    let grid = hematite.Tensor.iota<f64>([3, 4])?
+    let got = grid.slices([hematite.Slice { start: .Some(1), stop: .Some(-1) }, hematite.Slice { start: .Some(2) }])?
+    assert got.shape() == [1, 2]
+    close(got.to_tensor().as_slice(), [6.0, 7.0])
+}
+
 test "numpy a[[1, 0]]" {
     let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
     let a = t.view()
