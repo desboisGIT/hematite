@@ -4072,3 +4072,31 @@ f32 `exp`, `log` and `log1p` kept their time.
 | log f64 | 1,311.4 | 1,062.7 | 537.0 | 1.98 |
 | exp f64 | 803.0 | 651.0 | 562.6 | 1.16 |
 | log1p f64 | 1,530.0 | 1,218.1 | 609.9 | 2.00 |
+
+## 2027-01-02 · General powers of positive values
+
+On the Apple M4, pow(3) took 2.22 ms in f32 and 4.82 ms in f64.
+Replacing the log with the input gave 1.20 and 1.51 ms. Omitting
+the exponential gave 1.40 and 3.16 ms. Dropping sign and range
+handling gave 1.57 and 4.41 ms. No lane needed the scalar function.
+The loop already stored four values together.
+
+Choose the precision once per array. For four bases in [2^-30, 2^30]
+and an exponent in [-4, 4], results lie in [2^-120, 2^120]. Skip the
+sign and overflow checks there. Keep both series and all corrections.
+A shared helper for both series left a call to power_log in the loop
+and took 5.29 ms in f64. Sharing only the result checks avoided it.
+
+Blood 0.0.30 release, one thread. Use benchmarks/functions.blood with
+pow(3) and pow(0.7) on 1024 squared values from 0.01 to 12.40.
+Minimum ms per allocating call in four alternating pairs. Each run
+had four warm-ups and nine samples of eight calls.
+
+| Exponent | f32 c604faa | f32 new | f64 c604faa | f64 new |
+|---|---:|---:|---:|---:|
+| 3 | 2.183 | 1.617 | 4.851 | 4.493 |
+| 0.7 | 2.202 | 1.623 | 4.910 | 4.554 |
+
+With make check-curves, the largest errors stayed at 0.501893 and
+0.501897 ulp for f32 powers 3 and 0.7, and 0.622156 ulp for f64.
+All 200,000 f64 results from job 9 matched the old bits.
