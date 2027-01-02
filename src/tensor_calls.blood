@@ -332,6 +332,9 @@ pub fn Tensor.svd<T: Element + Copy + std.Storable>(a: Tensor<T>) -> Svd<T> fail
 /// Like `View.take`. Copy the given positions along an axis, in the order listed.
 pub fn Tensor.take<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64, positions: [i64]) -> Tensor<T> fails { Error } { v.view().take(axis, positions)? }
 
+/// Like `View.take_along`. Pick values along an axis by position, a list of positions for each group: what `argmax_axis` with `.Keep` and `argsort` return.
+pub fn Tensor.take_along<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64, positions: Indices) -> Tensor<T> fails { Error } { v.view().take_along(axis, positions)? }
+
 /// Like `View.tan`. Tangent of each element, in radians, within one unit in the last place.
 pub fn Tensor.tan<T: Element + Copy + std.Storable>(v: Tensor<T>) -> Tensor<T> { v.view().tan() }
 
