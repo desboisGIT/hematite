@@ -139,8 +139,7 @@ priv fn repeat_short<T: Element + Copy + std.Storable>(xs: [T], block: u64, coun
         }
     } else if block == 1 {
         for i in 0..xs.len() {
-            let x = xs[i]
-            for j in 0..count { out[i * count + j] = x }
+            std.slice.fill(mut out[i * count..(i + 1) * count], xs[i])
         }
     } else {
         let k: u64 = 0
