@@ -27,7 +27,7 @@ This compares commits, so commit your work first. [The log](../docs/ENGINEERING.
 ## Whole programs against NumPy
 
 [Twelve short programs](programs/README.md), from a spectrogram to k-means, written once with Hematite and once with NumPy. On an Apple M4 the median
-ratio is 0.77, so Hematite takes less time in most of them. The spectrogram is the slowest, at twice NumPy's time.
+ratio is 0.72, and on an AMD EPYC server it is 0.57. Below 1, Hematite takes less time. The slowest on the M4, `options`, takes 1.19 times NumPy's time.
 
 ```sh
 blood build --release --frozen benchmarks.programs.main -o build/run-programs
@@ -36,79 +36,104 @@ python benchmarks/programs/compare.py
 
 ## Everyday functions against NumPy
 
-Time of Hematite v0.5.1 divided by the time of NumPy 2.6.0, on an Apple M4 with one thread. Below 1.00, Hematite takes less time. The
+Time of Hematite v0.6.0 divided by the time of NumPy 2.6.0, on an **Apple M4** with one thread and Blood 0.0.30. Below 1.00, Hematite takes less time. The
 arrays have 8 × 8, 128 × 128 and 1024 × 1024 values. Medians of 14 samples ([raw samples](results/apple-m4-survey.json)).
 
-**34 of these 55 functions take more than twice NumPy's time on one of the two larger sizes.** Bringing them down is
-[the main goal of v0.6](../docs/ROADMAP.md#v06-speed-and-memory). Sums, means and standard deviations do more work than NumPy's, because they are compensated.
-We have not measured this on Linux or on an Intel or AMD processor.
-Sums and means over a whole array are faster since then. See [the log](../docs/ENGINEERING.md#whole-array-sums-in-lanes).
-So are `add a column`, `add a row` and `diff of rows`, which take between 0.4 and 0.9 times the time of before.
-See [the log](../docs/ENGINEERING.md#2027-01-01--whole-programs-as-fast-as-numpy-184).
+**One of these 56 functions takes more than twice NumPy's time on one of the two larger sizes.** In v0.5.1 it was 34 of 55.
+It is the f64 sum of rows, at 2.23. Our sums correct rounding errors as they go, and NumPy's do not.
+With 8 × 8 values every function takes less time than in NumPy. This table is for one processor. On x86-64 more functions are slower than in NumPy: see
+[below](#on-x86-64).
 
 | Function | 8², f32 | 8², f64 | 128², f32 | 128², f64 | 1024², f32 | 1024², f64 | µs, 1024², f64 | NumPy |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| concatenate rows | 1.41 | 1.25 | 28.17 | 15.11 | 31.21 | 13.65 | 3,598 | 264 |
-| max | 1.04 | 1.03 | 26.17 | 11.81 | 22.30 | 11.41 | 877 | 77 |
-| compare | 2.88 | 2.72 | 20.59 | 19.59 | 21.85 | 20.86 | 4,395 | 211 |
-| maximum | 1.68 | 1.52 | 20.76 | 5.56 | 17.70 | 6.22 | 1,292 | 208 |
-| abs | 1.40 | 1.34 | 18.85 | 9.27 | 14.39 | 7.47 | 1,009 | 135 |
-| max of rows | 0.49 | 0.48 | 10.17 | 7.14 | 18.69 | 10.71 | 927 | 87 |
-| concatenate columns | 1.12 | 1.13 | 17.81 | 9.81 | 14.60 | 4.61 | 3,635 | 788 |
-| where | 1.47 | 1.33 | 14.78 | 13.40 | 16.77 | 14.41 | 4,299 | 298 |
-| max of columns | 0.53 | 0.55 | 7.33 | 5.26 | 14.87 | 8.46 | 1,138 | 135 |
-| pow 2 | 2.06 | 2.42 | 12.06 | 11.88 | 12.70 | 12.61 | 9,309 | 738 |
-| is finite | 1.16 | 1.21 | 10.75 | 9.07 | 12.36 | 8.80 | 652 | 74 |
-| std | 0.07 | 0.09 | 4.42 | 4.17 | 8.47 | 6.55 | 3,262 | 498 |
-| sqrt | 1.44 | 1.35 | 7.47 | 3.89 | 8.00 | 4.16 | 1,009 | 242 |
-| std of rows | 0.09 | 0.12 | 3.84 | 3.38 | 7.62 | 4.89 | 3,199 | 654 |
-| sum | 0.98 | 0.94 | 6.22 | 5.32 | 6.69 | 5.91 | 702 | 119 |
-| mean | 0.09 | 0.16 | 3.28 | 3.43 | 6.51 | 5.85 | 702 | 120 |
-| sum of rows | 0.53 | 0.52 | 4.41 | 3.80 | 6.37 | 5.69 | 704 | 124 |
-| sum of columns | 0.37 | 0.39 | 2.70 | 1.69 | 5.70 | 2.74 | 368 | 134 |
-| mean of columns | 0.08 | 0.11 | 1.56 | 1.21 | 5.58 | 2.68 | 364 | 136 |
-| to f32 | 1.06 | 0.93 | 5.35 | 3.28 | 4.81 | 3.42 | 259 | 76 |
-| std of columns | 0.05 | 0.06 | 1.83 | 1.25 | 4.97 | 2.37 | 1,353 | 571 |
-| normal | 1.73 | 1.65 | 4.56 | 2.92 | 4.50 | 3.03 | 11,390 | 3,755 |
-| tan | 2.74 | 2.19 | 4.11 | 3.16 | 4.27 | 3.25 | 9,841 | 3,028 |
-| pow 3 | 1.63 | 1.32 | 4.03 | 1.92 | 3.98 | 1.94 | 9,385 | 4,839 |
-| scale | 0.67 | 0.94 | 4.01 | 3.75 | 2.72 | 2.89 | 390 | 135 |
-| pow 0.7 | 1.62 | 1.31 | 3.97 | 1.93 | 3.96 | 1.91 | 9,216 | 4,816 |
-| clip | 0.23 | 0.26 | 3.18 | 2.28 | 3.74 | 2.61 | 1,005 | 386 |
-| to f64 | 0.95 | 1.03 | 3.29 | 2.89 | 2.47 | 2.18 | 256 | 117 |
-| take rows | 0.37 | 0.40 | 2.38 | 1.27 | 2.98 | 1.79 | 271 | 152 |
-| log1p | 1.78 | 1.44 | 2.90 | 1.82 | 2.87 | 1.89 | 5,255 | 2,786 |
-| argmax of rows | 0.59 | 0.59 | 2.69 | 2.07 | 2.89 | 1.84 | 1,000 | 543 |
-| argmax | 0.45 | 0.45 | 2.74 | 1.71 | 2.84 | 1.79 | 989 | 553 |
-| copy every second column | 1.10 | 1.12 | 2.60 | 2.41 | 2.57 | 2.57 | 336 | 131 |
-| copy transposed | 1.21 | 1.21 | 2.28 | 1.92 | 1.12 | 1.15 | 934 | 813 |
-| count true | 0.87 | 0.89 | 1.50 | 1.51 | 1.96 | 1.94 | 46 | 24 |
-| add a column | 0.57 | 0.58 | 1.82 | 1.31 | 1.68 | 1.35 | 378 | 279 |
-| add a row | 0.59 | 0.56 | 1.78 | 1.16 | 1.51 | 1.21 | 224 | 185 |
-| multiply | 0.99 | 0.97 | 1.72 | 1.22 | 1.18 | 1.32 | 275 | 208 |
-| divide | 0.98 | 0.98 | 1.62 | 1.20 | 1.22 | 1.33 | 275 | 207 |
-| add | 1.24 | 0.95 | 1.58 | 1.23 | 1.21 | 1.32 | 276 | 209 |
-| arange | 0.81 | 0.80 | 1.48 | 1.45 | 1.54 | 1.50 | 381 | 253 |
-| zeros | 1.26 | 1.28 | 1.53 | 1.12 | 0.91 | 1.00 | 57 | 57 |
-| expm1 | 1.19 | 1.13 | 1.45 | 1.34 | 1.45 | 1.38 | 3,117 | 2,259 |
-| sin | 1.07 | 0.84 | 1.31 | 0.64 | 1.29 | 0.64 | 1,656 | 2,579 |
-| cos | 1.05 | 0.83 | 1.28 | 0.63 | 1.29 | 0.64 | 1,655 | 2,598 |
-| log | 0.99 | 0.91 | 1.09 | 0.82 | 1.08 | 0.82 | 1,695 | 2,064 |
-| linspace | 0.05 | 0.05 | 0.78 | 0.78 | 1.01 | 1.04 | 514 | 492 |
-| full | 0.31 | 0.39 | 0.64 | 0.82 | 1.01 | 1.04 | 118 | 114 |
-| pick by mask | 0.79 | 0.72 | 0.98 | 0.86 | 0.99 | 0.85 | 1,491 | 1,761 |
-| copy | 1.25 | 1.18 | 0.88 | 0.90 | 0.99 | 0.98 | 115 | 117 |
-| diff of rows | 0.29 | 0.25 | 0.94 | 0.63 | 0.90 | 0.55 | 273 | 493 |
-| cumsum of rows | 0.57 | 0.51 | 0.87 | 0.82 | 0.73 | 0.44 | 1,231 | 2,830 |
-| exp | 0.86 | 0.68 | 0.79 | 0.42 | 0.78 | 0.42 | 938 | 2,257 |
-| take columns | 0.50 | 0.55 | 0.54 | 0.61 | 0.51 | 0.60 | 1,056 | 1,756 |
-| uniform | 0.36 | 0.39 | 0.20 | 0.26 | 0.19 | 0.26 | 780 | 3,001 |
+| sum of rows | 0.21 | 0.21 | 1.03 | 1.39 | 1.61 | 2.23 | 278 | 125 |
+| maximum | 0.64 | 0.68 | 1.99 | 1.31 | 1.39 | 1.42 | 299 | 210 |
+| sum | 0.29 | 0.33 | 0.58 | 1.79 | 0.60 | 1.94 | 228 | 118 |
+| mean | 0.03 | 0.06 | 0.31 | 1.17 | 0.59 | 1.92 | 228 | 118 |
+| normal | 0.72 | 0.58 | 1.85 | 0.98 | 1.76 | 0.96 | 3,655 | 3,799 |
+| sum of columns | 0.19 | 0.20 | 0.93 | 1.09 | 1.69 | 1.75 | 235 | 134 |
+| std of rows | 0.02 | 0.04 | 0.27 | 1.01 | 0.59 | 1.69 | 1,111 | 657 |
+| mean of columns | 0.05 | 0.06 | 0.54 | 0.78 | 1.64 | 1.69 | 230 | 136 |
+| std of columns | 0.03 | 0.04 | 0.21 | 0.87 | 0.48 | 1.60 | 919 | 575 |
+| zeros | 0.55 | 0.55 | 1.58 | 1.01 | 0.69 | 0.90 | 47 | 52 |
+| max | 0.27 | 0.27 | 1.54 | 1.33 | 1.29 | 1.28 | 100 | 78 |
+| is finite | 0.47 | 0.47 | 1.39 | 1.54 | 1.28 | 1.40 | 105 | 75 |
+| abs | 0.45 | 0.45 | 1.54 | 0.99 | 1.06 | 1.00 | 139 | 139 |
+| to f32 | 0.43 | 0.38 | 1.52 | 0.86 | 0.94 | 1.04 | 77 | 74 |
+| arange | 0.41 | 0.41 | 1.45 | 1.45 | 1.50 | 1.50 | 391 | 260 |
+| copy transposed | 0.72 | 0.71 | 1.43 | 1.34 | 1.01 | 1.07 | 908 | 848 |
+| to f64 | 0.40 | 0.45 | 1.38 | 0.93 | 1.35 | 0.97 | 101 | 104 |
+| add a row | 0.24 | 0.27 | 1.29 | 0.76 | 1.38 | 1.13 | 207 | 184 |
+| max of rows | 0.25 | 0.25 | 0.87 | 1.01 | 1.34 | 1.28 | 111 | 86 |
+| pick by mask | 0.61 | 0.64 | 1.10 | 1.30 | 1.11 | 1.32 | 2,458 | 1,858 |
+| shift | 0.24 | 0.33 | 1.13 | 0.80 | 1.06 | 1.00 | 119 | 118 |
+| std | 0.02 | 0.03 | 0.33 | 0.70 | 0.65 | 1.12 | 563 | 500 |
+| copy | 0.55 | 0.54 | 1.11 | 0.78 | 1.00 | 0.96 | 101 | 105 |
+| linspace | 0.03 | 0.03 | 0.82 | 0.82 | 1.04 | 1.09 | 546 | 499 |
+| scale | 0.25 | 0.33 | 1.08 | 0.78 | 0.99 | 1.03 | 142 | 138 |
+| pow 3 | 0.49 | 0.73 | 1.05 | 1.08 | 1.03 | 1.08 | 5,202 | 4,837 |
+| pow 0.7 | 0.49 | 0.72 | 1.05 | 1.08 | 1.03 | 1.08 | 5,197 | 4,824 |
+| concatenate rows | 0.36 | 0.35 | 0.84 | 0.92 | 1.03 | 0.99 | 259 | 262 |
+| add | 0.43 | 0.42 | 1.00 | 0.96 | 0.98 | 1.01 | 215 | 213 |
+| multiply | 0.42 | 0.43 | 1.01 | 0.96 | 0.99 | 1.01 | 213 | 211 |
+| divide | 0.42 | 0.42 | 0.95 | 0.95 | 0.99 | 1.00 | 211 | 211 |
+| sqrt | 0.44 | 0.44 | 0.95 | 0.97 | 0.98 | 1.00 | 261 | 261 |
+| max of columns | 0.27 | 0.27 | 0.38 | 0.50 | 0.92 | 0.98 | 132 | 134 |
+| tan | 0.55 | 0.75 | 0.64 | 0.98 | 0.63 | 0.98 | 2,965 | 3,037 |
+| copy every second column | 0.62 | 0.62 | 0.81 | 0.96 | 0.57 | 0.85 | 111 | 132 |
+| add a column | 0.24 | 0.26 | 0.94 | 0.50 | 0.86 | 0.68 | 196 | 288 |
+| full | 0.13 | 0.16 | 0.78 | 0.82 | 0.70 | 0.89 | 90 | 102 |
+| count true | 0.30 | 0.30 | 0.63 | 0.67 | 0.87 | 0.88 | 22 | 25 |
+| log | 0.37 | 0.67 | 0.39 | 0.85 | 0.38 | 0.85 | 1,756 | 2,070 |
+| log1p | 0.56 | 0.67 | 0.76 | 0.83 | 0.75 | 0.83 | 2,319 | 2,785 |
+| argmax of rows | 0.35 | 0.48 | 0.82 | 0.60 | 0.57 | 0.35 | 197 | 560 |
+| expm1 | 0.53 | 0.62 | 0.62 | 0.78 | 0.60 | 0.75 | 1,766 | 2,347 |
+| concatenate columns | 0.53 | 0.49 | 0.76 | 0.72 | 0.45 | 0.31 | 256 | 834 |
+| where | 0.34 | 0.36 | 0.45 | 0.74 | 0.45 | 0.75 | 221 | 295 |
+| compare | 0.55 | 0.62 | 0.30 | 0.73 | 0.36 | 0.74 | 156 | 211 |
+| take rows | 0.21 | 0.22 | 0.59 | 0.44 | 0.64 | 0.72 | 112 | 155 |
+| cumsum of rows | 0.33 | 0.34 | 0.57 | 0.69 | 0.51 | 0.38 | 1,112 | 2,888 |
+| diff of rows | 0.15 | 0.13 | 0.69 | 0.42 | 0.68 | 0.41 | 204 | 501 |
+| sin | 0.45 | 0.58 | 0.55 | 0.67 | 0.54 | 0.66 | 1,738 | 2,651 |
+| cos | 0.44 | 0.58 | 0.56 | 0.64 | 0.54 | 0.65 | 1,692 | 2,623 |
+| clip | 0.07 | 0.10 | 0.38 | 0.33 | 0.44 | 0.36 | 141 | 397 |
+| exp | 0.37 | 0.42 | 0.34 | 0.42 | 0.33 | 0.42 | 941 | 2,265 |
+| argmax | 0.20 | 0.16 | 0.31 | 0.26 | 0.31 | 0.26 | 153 | 587 |
+| uniform | 0.18 | 0.23 | 0.19 | 0.25 | 0.19 | 0.25 | 781 | 3,153 |
+| pow 2 | 0.17 | 0.21 | 0.08 | 0.12 | 0.09 | 0.18 | 139 | 780 |
+| take columns | 0.25 | 0.27 | 0.10 | 0.15 | 0.11 | 0.15 | 274 | 1,824 |
 
 [The script](survey.py) lists the exact call behind each name. It writes and builds `benchmarks/survey.blood`:
 
 ```sh
 python benchmarks/survey.py --output build/survey.json
 ```
+
+## On x86-64
+
+**The twelve whole programs** on an AMD EPYC 9575F, with one thread, Linux, Blood 0.0.30, clang 18 and NumPy 2.6.0 with OpenBLAS. The median ratio is **0.57** in both runs.
+
+| Program | Hematite, µs | NumPy, µs | Ratio, run 1 | Run 2 |
+|---|---:|---:|---:|---:|
+| spectrogram | 87.0 | 160.9 | 0.54 | 0.56 |
+| resample | 61.7 | 103.2 | 0.60 | 0.60 |
+| components | 44.9 | 50.4 | 0.89 | 0.89 |
+| logistic | 318.5 | 527.9 | 0.60 | 0.59 |
+| eliminate | 55.0 | 423.9 | 0.13 | 0.13 |
+| ratings | 369.0 | 381.8 | 0.97 | 0.95 |
+| options | 4,215.6 | 6,601.8 | 0.64 | 0.77 |
+| edges | 201.4 | 889.7 | 0.23 | 0.23 |
+| nearest | 66.1 | 73.6 | 0.90 | 0.92 |
+| clusters | 802.6 | 1,820.9 | 0.44 | 0.44 |
+| chain | 6.0 | 20.6 | 0.29 | 0.28 |
+| kalman | 3.6 | 143.2 | 0.02 | 0.03 |
+
+Times are from run 1 ([raw results of run 1](results/amd-epyc-9575f-programs-1.json), [run 2](results/amd-epyc-9575f-programs-2.json)). This was a rented server
+that other people used at the same time. `options` changed by a fifth between the runs, and all others by less than 5%.
+
+**Single functions.** We have no survey of v0.6.0 on x86-64 that we trust. On the server above, two runs did not agree, so we do not publish them. On our own
+Ryzen 7 7700X, before the last changes ([commit 1d7ab78](https://github.com/desboisGIT/hematite/commit/1d7ab78)), 24 of 56 functions took more than twice NumPy's time. The changes since then make many of the
+slowest faster, but functions like `tan`, `log1p`, `expm1` and `pow` still take several times as long there. NumPy uses AVX-512 on these processors, and Blood builds for AVX2.
 
 ## Equations and factorizations against NumPy
 
@@ -216,40 +241,36 @@ python benchmarks/stacks.py build/stacks.json
 
 ## exp, log, sin and cos
 
-v0.5.1 on an Apple M4 with one thread, against NumPy 2.6.0 and raw Blood. Median µs for one call on n × n values from 0.01 to 12.4,
+v0.6.0 on an Apple M4 with one thread and Blood 0.0.30, against NumPy 2.6.0 and raw Blood. Median µs for one call on n × n values from 0.01 to 12.4,
 36 samples each. [Raw samples](results/apple-m4-functions.json).
 
 "Raw Blood" is a loop without Hematite that calls the method of each number and pushes the result to a `Vec` with room for all values. It is in
 [functions.blood](functions.blood).
 
-These times are from Blood 0.0.28. In Blood 0.0.30 the loops are faster, and Hematite hardly changes. With 1024 × 1024 values, `exp`, `log`, `sin` and `cos`
-of Hematite are then 1.5, 1.9, 2.0 and 2.0 times as fast as raw Blood in f64, and 3.6, 6.1, 3.5 and 3.7 times in f32 on `main`.
+| Function | n | Type | v0.6.0 | Raw Blood | NumPy | Against raw Blood | Against NumPy |
+|---|---:|---|---:|---:|---:|---:|---:|
+| `exp` | 128 | f32 | 6.8 | 25.1 | 20.6 | 3.69x | 3.03x |
+| `exp` | 128 | f64 | 14.8 | 23.3 | 24.6 | 1.57x | 1.66x |
+| `log` | 128 | f32 | 9.8 | 56.6 | 24.6 | 5.78x | 2.51x |
+| `log` | 128 | f64 | 27.6 | 53.3 | 28.9 | 1.94x | 1.05x |
+| `sin` | 128 | f32 | 12.0 | 41.1 | 21.8 | 3.42x | 1.81x |
+| `sin` | 128 | f64 | 27.1 | 52.6 | 35.5 | 1.94x | 1.31x |
+| `cos` | 128 | f32 | 12.0 | 40.7 | 21.8 | 3.39x | 1.81x |
+| `cos` | 128 | f64 | 26.3 | 52.2 | 35.6 | 1.98x | 1.35x |
+| `exp` | 1024 | f32 | 428.2 | 1,578.9 | 1,300.5 | 3.69x | 3.04x |
+| `exp` | 1024 | f64 | 946.3 | 1,483.8 | 1,561.7 | 1.57x | 1.65x |
+| `log` | 1024 | f32 | 596.1 | 3,616.6 | 1,559.7 | 6.07x | 2.62x |
+| `log` | 1024 | f64 | 1,764.6 | 3,403.6 | 1,834.7 | 1.93x | 1.04x |
+| `sin` | 1024 | f32 | 734.5 | 2,589.8 | 1,364.7 | 3.53x | 1.86x |
+| `sin` | 1024 | f64 | 1,754.5 | 3,362.1 | 2,260.9 | 1.92x | 1.29x |
+| `cos` | 1024 | f32 | 749.5 | 2,596.6 | 1,364.6 | 3.46x | 1.82x |
+| `cos` | 1024 | f64 | 1,745.5 | 3,340.7 | 2,265.7 | 1.91x | 1.30x |
 
-| Function | n | Type | v0.5.0 | v0.5.1 | Raw Blood | NumPy | Against raw Blood | Against NumPy |
-|---|---:|---|---:|---:|---:|---:|---:|---:|
-| `exp` | 128 | f32 | 18.3 | 16.6 | 34.4 | 20.9 | 2.07x | 1.26x |
-| `exp` | 128 | f64 | 16.9 | 15.0 | 32.6 | 25.0 | 2.17x | 1.66x |
-| `log` | 128 | f32 | 70.5 | 27.5 | 66.8 | 25.0 | 2.43x | 0.91x |
-| `log` | 128 | f64 | 70.4 | 27.2 | 64.3 | 29.3 | 2.37x | 1.08x |
-| `sin` | 128 | f32 | 59.9 | 28.3 | 41.5 | 21.9 | 1.47x | 0.78x |
-| `sin` | 128 | f64 | 59.2 | 26.4 | 53.5 | 36.1 | 2.02x | 1.37x |
-| `cos` | 128 | f32 | 59.3 | 28.4 | 41.5 | 21.9 | 1.46x | 0.77x |
-| `cos` | 128 | f64 | 59.4 | 26.3 | 52.8 | 36.2 | 2.01x | 1.38x |
-| `exp` | 1024 | f32 | 1,149.7 | 1,041.9 | 2,198.2 | 1,321.0 | 2.11x | 1.27x |
-| `exp` | 1024 | f64 | 1,085.3 | 964.9 | 2,091.8 | 1,586.4 | 2.17x | 1.64x |
-| `log` | 1024 | f32 | 4,515.2 | 1,723.9 | 4,281.6 | 1,585.1 | 2.48x | 0.92x |
-| `log` | 1024 | f64 | 4,495.4 | 1,736.5 | 4,102.2 | 1,861.8 | 2.36x | 1.07x |
-| `sin` | 1024 | f32 | 3,825.7 | 1,792.6 | 2,664.4 | 1,386.0 | 1.49x | 0.77x |
-| `sin` | 1024 | f64 | 3,782.4 | 1,685.7 | 3,427.9 | 2,296.6 | 2.03x | 1.36x |
-| `cos` | 1024 | f32 | 3,788.0 | 1,792.1 | 2,660.8 | 1,389.5 | 1.48x | 0.78x |
-| `cos` | 1024 | f64 | 3,787.0 | 1,686.7 | 3,392.4 | 2,296.4 | 2.01x | 1.36x |
-
-In the last two columns, 2.00x means that Hematite is twice as fast, and a number below 1 means that it is slower. In f64 it is faster than
-NumPy for all four functions. In f32 it is faster only for `exp`. It is faster than raw Blood in every row.
-We have not measured this on Linux or on an Intel or AMD processor. To repeat it and redraw the picture in the README:
+In the last two columns, 2.00x means that Hematite is twice as fast. On this processor it is faster than both in every row, by the least for f64 `log`.
+On AMD processors NumPy uses AVX-512, and its `log` is faster than ours. To repeat this and redraw the pictures in the README:
 
 ```sh
-python benchmarks/functions.py --base v0.5.0 --passes 4 --output benchmarks/results/apple-m4-functions.json
+python benchmarks/functions.py --base origin/main --passes 4 --output benchmarks/results/apple-m4-functions.json
 python benchmarks/banner.py   # needs Chrome
 ```
 

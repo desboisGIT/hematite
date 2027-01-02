@@ -1,0 +1,100 @@
+{
+ "environment": {
+  "cpu": "AMD EPYC 9575F 64-Core Processor",
+  "machine": "x86_64",
+  "system": "Linux-6.8.0-149-generic-x86_64-with-glibc2.39",
+  "python": "3.12.3",
+  "numpy": "2.6.0",
+  "numpy_blas": "scipy-openblas",
+  "native": "OpenBLAS",
+  "threads": {
+   "VECLIB_MAXIMUM_THREADS": "1",
+   "OPENBLAS_NUM_THREADS": "1",
+   "MKL_NUM_THREADS": "1",
+   "OMP_NUM_THREADS": "1"
+  },
+  "blood": "blood 0.0.30 (#b47e811c, store vintage #0a10e4f8)",
+  "clang": "Ubuntu clang version 18.1.3 (1ubuntu1)",
+  "revision": "78318d022337291e45a9b27abc487aa883a7d77a",
+  "dirty": false
+ },
+ "load": [
+  59.55029296875,
+  61.1396484375,
+  53.46630859375
+ ],
+ "programs": [
+  {
+   "program": "spectrogram",
+   "hematite_us": 87.089,
+   "numpy_us": 155.818,
+   "ratio": 0.5589148878820162
+  },
+  {
+   "program": "resample",
+   "hematite_us": 61.559,
+   "numpy_us": 103.168,
+   "ratio": 0.5966869571960297
+  },
+  {
+   "program": "components",
+   "hematite_us": 44.58,
+   "numpy_us": 50.259,
+   "ratio": 0.8870053124813466
+  },
+  {
+   "program": "logistic",
+   "hematite_us": 316.18,
+   "numpy_us": 537.572,
+   "ratio": 0.5881630739696264
+  },
+  {
+   "program": "eliminate",
+   "hematite_us": 54.539,
+   "numpy_us": 424.149,
+   "ratio": 0.12858453043623821
+  },
+  {
+   "program": "ratings",
+   "hematite_us": 366.3445,
+   "numpy_us": 385.755,
+   "ratio": 0.949681792847792
+  },
+  {
+   "program": "options",
+   "hematite_us": 3621.7315,
+   "numpy_us": 4706.151,
+   "ratio": 0.7695740106936645
+  },
+  {
+   "program": "edges",
+   "hematite_us": 199.227,
+   "numpy_us": 865.2225,
+   "ratio": 0.23026100222775067
+  },
+  {
+   "program": "nearest",
+   "hematite_us": 66.159,
+   "numpy_us": 71.659,
+   "ratio": 0.9232476032319736
+  },
+  {
+   "program": "clusters",
+   "hematite_us": 799.588,
+   "numpy_us": 1832.703,
+   "ratio": 0.43628891315177637
+  },
+  {
+   "program": "chain",
+   "hematite_us": 5.95,
+   "numpy_us": 21.499,
+   "ratio": 0.2767570584678357
+  },
+  {
+   "program": "kalman",
+   "hematite_us": 3.59,
+   "numpy_us": 142.788,
+   "ratio": 0.025142168809703894
+  }
+ ]
+}

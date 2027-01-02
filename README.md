@@ -9,7 +9,7 @@
 with slicing, broadcasting, statistics, linear algebra and gradients.
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.5.2
+blood pkg add github:desboisGIT/hematite@v0.6.0
 ```
 
 ```blood
@@ -19,7 +19,7 @@ pub fn main() fails { hematite.Error, std.sys.IoError } {
     provide { std.sys.Host } {
         // Three samples of two features.
         let x = hematite.Tensor.from_vec<f64>([3, 2], [1.0, 10.0, 2.0, 20.0, 3.0, 60.0])?
-        let means = x.view().reduce_axis(0, .Mean, .Keep)?
+        let means = x.reduce_axis(0, .Mean, .Keep)?
         std.sys.Stdio.write_out("${means.as_slice().to_vec()}\n")?   // [2.0, 30.0]
     }
 }
@@ -27,36 +27,44 @@ pub fn main() fails { hematite.Error, std.sys.IoError } {
 
 Save it as `main.blood`, use the name of your package as the namespace, and run `blood run`.
 
-- **Easy to depend on.** No permissions to grant, no C code and no edits to your manifest. Slices and transposes copy nothing, and a wrong
+- **Easy to depend on.** No permissions to grant, no C code and no manual edits to your manifest. Slices and transposes copy nothing, and a wrong
   shape is an error your program can handle, not a crash.
 - **Checked.** Results are compared with NumPy and other independent references. [How we test](CONTRIBUTING.md).
-- **Open about speed.** [55 functions timed against NumPy](benchmarks/README.md#everyday-functions-against-numpy), including the many where NumPy is faster.
+- **Open about speed.** [56 functions](benchmarks/README.md#everyday-functions-against-numpy) and [twelve whole programs](benchmarks/programs/README.md) timed against NumPy, including where NumPy is faster.
 - **Made for coding agents too.** `npx skills add desboisGIT/hematite` installs a [tested guide](skills/hematite/SKILL.md).
 
-Tested on Blood 0.0.28 and 0.0.30. Blood is pre-alpha. Hematite runs on the CPU. There are no integer arrays yet: see [what is missing](docs/NUMPY.md).
+Tested on Blood 0.0.28 and 0.0.30. Blood is pre-alpha. See [what is missing](docs/NUMPY.md).
+
+**Limits** · No GPU, only `f32` and `f64`, no integer arrays, no recurrent layers. One thread by default. Copy the [product](examples/threads.blood) or [reduction](examples/reductions.blood) example for more threads.
+
+Call methods directly on tensors. Pass other tensors as views, as in `a.add(b.view())?`. In graph calls, pass nodes.
 
 | You need | You write |
 |---|---|
-| Matrix product, broadcasting | `a.matmul(b)?`, `x.sub(means.view())?` |
+| Matrix product, broadcasting | `a.matmul(b.view())?`, `x.sub(means.view())?` |
 | Mean, standard deviation, correlation | `x.reduce_axis(0, .Mean)?`, `x.stddev_axis(0, 1)?`, `x.correlation()?` |
-| Least squares, linear systems, SVD | `a.least_squares(b)?.x`, `a.solve(b)?`, `a.svd()?` |
-| Slices, masks, argmax | `x.slice(0, hematite.Slice { step: 2 })?`, `x.compare(.Gt, limit)?`, `x.argmax_axis(1)?` |
-| Gradients of your own function | `g.gradient(loss, [weights])?` with a `hematite.Graph` |
+| Least squares, linear systems, SVD | `a.least_squares(b.view())?.x`, `a.solve(b.view())?`, `a.svd()?` |
+| Sorting | `x.sort(0)?`, `x.argsort()?` |
+| Slices, masks, argmax | `x.slice(0, hematite.Slice { step: 2 })?`, `x.compare(.Gt, limit.view())?`, `x.argmax_axis(1)?` |
+| Gradients of your own function | `g.gradient(loss, [weight_node])?` with a `hematite.Graph` |
 | Layers and losses | `g.conv2d(x, filters)?`, `g.layer_norm(x)?`, `g.dropout(x, 0.1, mut rng)?`, `g.cross_entropy(scores, classes)?` |
 | Training, saved weights | `adam.step(mut weights, g.values(slopes)?)?`, `hematite.to_safetensors(weights)?` |
-| Random arrays, `.npy` files | `Tensor.normal<f32>([2, 3], mut rng)?`, `Tensor.from_npy<f64>(bytes)?` |
+| Random arrays, `.npy` files | `hematite.Tensor.normal<f32>([2, 3], mut rng)?`, `hematite.Tensor.from_npy<f64>(bytes)?` |
 
-<a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-numpy.png" width="838" alt="Faster math. Milliseconds for one call on 1024 by 1024 f64 values, Hematite against NumPy: exp 0.96 and 1.59, log 1.74 and 1.86, sin 1.69 and 2.30, cos 1.69 and 2.30. One thread, Apple M4."></a>
+<a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-numpy.png" width="838" alt="Faster math. Milliseconds for one call on 1024 by 1024 f32 values, Hematite against NumPy: exp 0.43 and 1.30, log 0.60 and 1.56, sin 0.73 and 1.36, cos 0.75 and 1.36. One thread, Apple M4."></a>
 
-<a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-blood.png" width="838" alt="2x raw Blood. Times as fast as a plain Blood loop: exp 2.2x, log 2.4x, sin 2.0x, cos 2.0x. f64, 1024 by 1024 values, one thread, Apple M4."></a>
+<a href="benchmarks/README.md#exp-log-sin-and-cos"><img src="site/speed-blood.png" width="838" alt="3x raw Blood. Times as fast as a plain Blood loop: exp 3.7x, log 6.1x, sin 3.5x, cos 3.5x. f32, 1024 by 1024 values, one thread, Apple M4."></a>
 
-Raw Blood is a plain loop that calls `exp`, `ln`, `sin` or `cos` on each number. Both pictures are from Blood 0.0.28. Blood 0.0.30 has faster loops: there
-`exp` is 1.5 and `log` 1.9 times as fast as raw Blood, and `sin` and `cos` still 2.0 times. In f32, `exp` is still faster than NumPy, but `log`, `sin` and `cos`
-take 1.1 to 1.3 times as long. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
+Raw Blood is a plain loop that calls `exp`, `ln`, `sin` or `cos` on each number. The pictures show f32 on an Apple M4. In f64, Hematite is 1.6 to 1.9 times as fast
+as raw Blood there, and 1.04 to 1.65 times as fast as NumPy. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
 and [where NumPy is faster](#evidence-and-limits).
 
-New in v0.5: layers, optimizers and saved weights for small and medium networks. Start with [a complete example](#train-a-network) or
-[the training guide](docs/TRAINING.md). Speed and memory come next. See [the roadmap](docs/ROADMAP.md).
+**New in [v0.6.0](CHANGELOG.md)**
+
+- Train with [batch normalization](docs/TRAINING.md#use-batch-normalization) and [masked attention](docs/TRAINING.md#use-attention).
+- Twelve whole programs take 0.72 times NumPy's time at the median on an Apple M4, and 0.57 times on an AMD EPYC server. [All results](benchmarks/README.md#whole-programs-against-numpy).
+- Use `einsum`, solve [stacks of matrices](docs/API.md#stacks-of-matrices) and run [Fourier transforms](docs/API.md#fourier-transforms).
+- Sort along any axis. Read and write numeric text tables and NumPy `.npz` archives.
 
 <a href="docs/ROADMAP.md"><img src="site/roadmap.png" width="838" alt="Roadmap as a drill core: v0.1 arrays, v0.2 science, v0.3 f32 and linear algebra, v0.4 automatic differentiation, v0.5 neural networks, later GPU."></a>
 
@@ -65,29 +73,6 @@ New in v0.5: layers, optimizers and saved weights for small and medium networks.
 **[Try the demo](https://desboisgit.github.io/hematite/examples/digits/):** draw a digit and a small neural
 network reads it in your browser. It was [trained and runs in Blood](examples/digits) with Hematite.
 
-- Borrow a buffer or transfer ownership of a `Vec`. Slice, reverse,
-  permute and broadcast without copying values.
-- Apply elementwise math, compare and select with masks, and find positions
-  of extremes. Join arrays, take differences and running totals.
-- Compute variance, covariance and correlation that stay accurate when small
-  differences sit on large values.
-- Draw repeatable random arrays and exchange `.npy` files with NumPy.
-- Use SIMD arithmetic, reuse dense outputs and reduce over signed axes.
-  f64 sums use Neumaier compensation.
-- Pick rows by position or mask, and write into slices.
-- Solve equations, fit least squares and factor matrices.
-- Get exact gradients of any order with `Graph`, and check them with `check_gradient`.
-- Train networks with convolution, pooling, layer normalization, dropout, gradient descent and Adam.
-- Exchange weights with Python as safetensors files.
-- Multiply vectors, matrices and broadcast batches through Blood's BLAS
-  service. Choose fast portable Blood or native Accelerate / OpenBLAS in the app.
-
-**Scope of v0.5** · Blood is pre-alpha. Hematite runs on the CPU, on one thread, in f32 and f64 only. There is no GPU support, and there are
-no batch normalization, recurrent or attention layers yet. For large matrix products on several threads, copy
-[one file](examples/threads.blood) into your program, or choose a native BLAS. Hematite checks shapes and values, accepts views and both element types, and
-returns typed errors. Some solvers come from [blood-numerics](https://github.com/gamenerds/blood-numerics), which it installs for you.
-That project also has packages for FFT, sorting, sparse matrices and other SciPy-style work.
-
 ## Install
 
 You need [Blood](https://github.com/anomalyco/blood/releases) 0.0.28 or newer and Clang 16+ (on ARM, Blood 0.0.30 needs Clang 18+ or Apple Clang 17+). From nothing to a project
@@ -95,7 +80,7 @@ that is ready for the examples below:
 
 ```sh
 blood new examples && cd examples
-blood pkg add github:desboisGIT/hematite@v0.5.2
+blood pkg add github:desboisGIT/hematite@v0.6.0
 blood pkg add blas   # for matrix products, gradients, conv2d and covariance_blas
 ```
 
@@ -118,9 +103,9 @@ namespace examples
 pub fn main() fails { hematite.Error, blas.Error, std.sys.IoError } {
     provide { std.sys.Host, blas.Ref } {
         let x = hematite.Tensor.iota<f64>([3, 2])?
-        let means = x.view().reduce_axis(0, .Mean, .Keep)?
-        let centered = x.view().sub(means.view())?
-        let gram = centered.view().transpose()?.matmul(centered.view())?
+        let means = x.reduce_axis(0, .Mean, .Keep)?
+        let centered = x.sub(means.view())?
+        let gram = centered.transpose()?.matmul(centered.view())?
         assert gram.get([0, 1])? == 8.0
         std.sys.Stdio.write_out("Centered Gram matrix: ${gram.into_vec()}\n")?
     }
@@ -190,14 +175,17 @@ See the [raw results](benchmarks/results/apple-m4-images.json) and [how we measu
 ## Use it in your library
 
 You can depend on Hematite without passing anything on to your users: it asks for no
-capabilities and no FFI. `View.from_slice` borrows your buffers and `into_vec` hands them back, so nothing locks you in, and
-the application picks the matrix backend. If something stops you, [open an issue](https://github.com/desboisGIT/hematite/issues) with the call you were missing.
+capabilities and no FFI. `View.from_slice` borrows a buffer. `Tensor.into_vec` returns the owned values.
+The application picks the matrix backend. If something stops you, [open an issue](https://github.com/desboisGIT/hematite/issues) with the call you were missing.
+
+Some solvers come from [blood-numerics](https://github.com/gamenerds/blood-numerics), which Hematite installs for you.
+That project also has packages for sparse matrices and other SciPy-style work.
 
 ## Choosing a backend
 
-The first example uses `blas.Ref`, which suits small products. For larger ones write
-`provide { hematite.Portable }`: pure Blood, no installation, and about 20 times
-faster at 512 × 512 ([measurements](benchmarks/README.md#v030)). For the fastest products, use `blood pkg add blas.cblas --allow-ffi`
+The Gram matrix example uses `blas.Ref`, which suits small products. For larger ones, try
+`provide { hematite.Portable }`. It needs no installation. [Results vary by compiler version](benchmarks/README.md#v030).
+For native products, use `blood pkg add blas.cblas --allow-ffi`
 in the application and select the providers shown in
 [batched predictions](examples/native/main.blood). This authorizes trusted
 native code. macOS uses Accelerate. Linux requires LP64 OpenBLAS, available
@@ -205,9 +193,6 @@ as `libopenblas-dev` on Debian and Ubuntu. See
 [the BLAS contract](docs/API.md#matrix-products) for limits and error handling.
 
 ## Try the checkout
-
-On `main`, the Gram matrix example uses `x.reduce_axis(0, .Mean, .Keep)?`
-and `x.sub(means.view())?`. The [API](docs/API.md) explains which calls borrow the tensor.
 
 From a clone with the compiler on PATH, run the following programs.
 The third requires the native libraries above.
@@ -252,13 +237,13 @@ tolerances because providers can round differently.
 
 In the [published runs](benchmarks/README.md), 512×512 products with native
 BLAS were within 10% of NumPy's median on every host. Accuracy has a price.
-On an Apple M4, compensated f64 totals of 1024 × 1024 values take about twice as long as NumPy's default sum.
-Column statistics took up to 2.6×. Default covariance took 21× as long at 128
+On an Apple M4, compensated f64 sums of 1024 × 1024 values take about twice as long as NumPy's default sum, and up to 1.75× for columns.
+In an earlier version, default covariance took 21× as long at 128
 columns, or 1.7× with `covariance_blas`. Those numbers describe the measured
 cases. See the [raw samples](benchmarks/results) for sizes, spread and machine details.
 
-On large arrays, `concatenate`, `compare`, `where`, `maximum` and the largest value took 5 to 31× as long as NumPy. Making them faster is
-the goal of v0.6. See [55 functions against NumPy](benchmarks/README.md#everyday-functions-against-numpy).
+On x86-64 processors with AVX-512, NumPy is several times faster at `tan`, `log1p`, `expm1` and `pow`.
+See [56 functions against NumPy](benchmarks/README.md#everyday-functions-against-numpy) and [what we measured on x86-64](benchmarks/README.md#on-x86-64).
 
 ## Help build it
 

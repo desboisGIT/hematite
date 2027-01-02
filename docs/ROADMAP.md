@@ -13,14 +13,14 @@ done, and [where you can help](#who-does-what).
 | **v0.3** | Everyday arrays: `f32`, indexing, fast portable products, linear algebra | Released | |
 | **v0.4** | Automatic differentiation | Released | |
 | **v0.5** | Neural networks | Released | |
-| **v0.6** | Speed and memory ([partly done](#v06-speed-and-memory)) | End of January 2027 | No everyday operation takes more than twice NumPy's time on the same machine, except where we document why |
+| **v0.6** | [Speed and memory](#v06-speed-and-memory) | Released | |
 | **v0.7** | More kinds of data | February 2027 | The 100 most used NumPy functions each have an equivalent, or a written reason why not |
 | **v0.8** | GPU and other backends | March 2027, if Blood allows | The v0.5 network trains on a GPU by changing one line |
 | **v0.9** | Freeze and harden | April 2027 | Every public name has been reviewed, and four weeks pass without a breaking change |
 | **v1.0** | Stable | Not before May 2027 | At least three independent projects have used it through two releases |
 
 These are targets, not promises. A release ships when it meets its criteria, even if that is late. The first four
-releases were published on 30 and 31 December 2026, and v0.5 came before its target of mid-January. Later ones will be slower: they are larger, and v1.0 depends on
+releases were published on 30 and 31 December 2026, v0.5 came before its target of mid-January, and v0.6 before the end of January. Later ones will be slower: they are larger, and v1.0 depends on
 other people using the library. Progress is on the [milestones](https://github.com/desboisGIT/hematite/milestones).
 
 ## What would make it hard to skip
@@ -63,7 +63,9 @@ Train small and medium networks on the CPU. [The guide](TRAINING.md) shows how.
 
 ### v0.6 Speed and memory
 
-Already done:
+The goal was that no everyday operation takes more than twice NumPy's time on the same machine, except where we say why. On an Apple M4,
+[one of 56 functions](../benchmarks/README.md#everyday-functions-against-numpy) still does: f64 sums of rows, which correct rounding errors. On x86-64 processors with AVX-512 more
+work is left.
 
 - SIMD versions of `exp`, `log`, `sin` and `cos` with stated error limits, released in v0.5.1.
 - Arithmetic that updates an array in place, with `Tensor.apply`.
@@ -82,11 +84,8 @@ Already done:
 - [Attention](TRAINING.md#use-attention) with masks, and [batch normalization](TRAINING.md#use-batch-normalization) for training and afterwards.
 - Reductions that skip NaN, products, and `any`, `all` and counts along one axis of a mask.
 - [Slowdowns shown in the pull request](../benchmarks/README.md#speed-of-a-pull-request) that causes them.
-
-Still to do:
-
-- Faster `concatenate`, `compare`, `where`, extremes, `abs`, `sqrt`, `clip`, squares and sums of rows. [In v0.5.1, 34 of 55 everyday functions](../benchmarks/README.md#everyday-functions-against-numpy)
-  took more than twice NumPy's time.
+- Faster `concatenate`, `stack`, `assign`, `compare`, `where`, extremes, `abs`, `sqrt`, `clip`, and sums and deviations of rows.
+- `sort` and `argsort` along any axis.
 
 ### v0.7 More kinds of data
 
