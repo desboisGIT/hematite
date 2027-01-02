@@ -7,6 +7,8 @@
   By [@danyalyrn](https://github.com/danyalyrn).
 - Read the values that `argmax_axis` and `argsort` point at with `take_along`, count labels with `bincount` and find places in a sorted vector with `searchsorted`.
   By [@Nitjsefnie](https://github.com/Nitjsefnie).
+- Solve with a [triangular matrix](docs/API.md#triangular-systems), such as a factor from `cholesky`, without factoring it again: `solve_triangular`.
+  By [@Nitjsefnie](https://github.com/Nitjsefnie).
 - Fixed: the determinant of a matrix with values near both 2^600 and 2^-600, or further apart, could be 0 or have the wrong sign.
 
 ## v0.6.0 · Faster than NumPy in most of our test programs
