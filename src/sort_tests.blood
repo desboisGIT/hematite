@@ -98,3 +98,73 @@ test "sort and argsort agree with an insertion sort for longer groups" (seed: u6
     long_sorts<f64>(2000, mut t)?
     long_sorts<f32>(5, mut t)?
 }
+
+// Count the values in front, one after the other. NaN is larger than every number and equal to NaN.
+priv fn check_places<T: Element + Copy + std.Storable>(sorted: View<T>, values: View<T>) fails { Error } {
+    let left = sorted.searchsorted(values)?
+    let right = sorted.searchsorted(values, .Right)?
+    assert left.shape().to_vec() == values.shape().to_vec() && right.shape().to_vec() == values.shape().to_vec()
+    for i in 0..values.len() {
+        let x = Element.wide<T>(flat(values, i))
+        let below: u64 = 0
+        let equal: u64 = 0
+        for j in 0..sorted.len() {
+            let y = Element.wide<T>(flat(sorted, j))
+            if y < x || (x.is_nan() && !y.is_nan()) { below += 1 }
+            if y == x || (x.is_nan() && y.is_nan()) { equal += 1 }
+        }
+        assert left.as_slice()[i] == below && right.as_slice()[i] == below + equal
+    }
+}
+
+priv fn generated_places<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { Error } {
+    let n = t.pick(20)
+    let kinds = 1 + t.pick(12)
+    let sorted = Tensor.from_vec<T>([n], tied<T>(n, kinds, mut t))?.sort()?
+    let shape = [t.pick(5), t.pick(6)]
+    let a = Tensor.from_vec<T>(shape, tied<T>(shape[0] * shape[1], kinds, mut t))?
+    let values = arranged(a, t.pick(6))?
+    check_places(sorted.view(), values)?
+    check_places(sorted.view().slice(0, Slice { start: .Some(1), step: 3 })?, values)?
+    // The same values in a column, last one first, and read backwards.
+    let data: Vec<T> = []
+    for i in 0..n {
+        data.push(sorted.as_slice()[n - 1 - i])
+        data.push(Element.narrow<T>(0.5))
+    }
+    let table = Tensor.from_vec<T>([n, 2], data)?
+    let back = table.view().select(1, 0)?.slice(0, Slice { step: -1 })?
+    check_places(back, values)?
+    assert back.searchsorted(values)?.as_slice().to_vec() == sorted.searchsorted(values)?.as_slice().to_vec()
+}
+
+test "searchsorted agrees with a count of the values in front in every layout" (seed: u64, mut t: std.Tape) {
+    generated_places<f64>(mut t)?
+    generated_places<f32>(mut t)?
+}
+
+test "searchsorted finds both sides of equal values, zeros and NaN" {
+    let nan = std.f64.NAN
+    let inf = std.f64.INFINITY
+    let a = Tensor.from_vec<f64>([7], [-1.0, -0.0, 0.0, 2.0, 2.0, nan, nan])?
+    let values = Tensor.from_vec<f64>([2, 4], [-inf, -1.0, 0.0, -0.0, 1.0, 2.0, inf, nan])?
+    let left = a.searchsorted(values.view())?
+    assert left.shape().to_vec() == [2, 4]
+    assert left.as_slice().to_vec() == [0, 0, 1, 1, 3, 3, 5, 5]
+    assert a.searchsorted(values.view(), .Right)?.as_slice().to_vec() == [0, 1, 3, 3, 3, 5, 5, 7]
+    let one = Tensor.scalar<f64>(2.0)
+    assert a.searchsorted(one.view())?.get([])? == 3
+}
+
+test "searchsorted takes empty arrays, one axis only, and any order without a failure" {
+    let none = Tensor.zeros<f64>([0])?
+    let values = Tensor.from_vec<f64>([3], [1.0, std.f64.NAN, -2.0])?
+    assert none.searchsorted(values.view(), .Right)?.as_slice().to_vec() == [0, 0, 0]
+    let empty = Tensor.zeros<f64>([2, 0])?
+    assert values.sort()?.searchsorted(empty.view())?.shape().to_vec() == [2, 0]
+    assert (try empty.searchsorted(values.view())) is .Err(.Rank { expected: 1, actual: 2 })
+    let single = Tensor.scalar<f64>(1.0)
+    assert (try single.searchsorted(values.view())) is .Err(.Rank { expected: 1, actual: 0 })
+    let mixed = Tensor.from_vec<f64>([5], [3.0, std.f64.NAN, -1.0, 7.0, 0.0])?
+    for p in mixed.searchsorted(values.view())?.as_slice() { assert p <= 5 }
+}

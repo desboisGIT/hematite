@@ -175,3 +175,43 @@ test "wrong bins, ranges and edges are refused" {
     assert odd.view().histogram(2, .Some((0.0, 1.0)))?.counts.as_slice().to_vec() == [0, 2]
     assert odd.view().histogram_edges([0.0f64, inf])?.counts.as_slice().to_vec() == [3]
 }
+
+test "bincount counts each label from 0 to the largest, or to the last class" {
+    assert bincount([1, 1, 2])?.as_slice().to_vec() == [0, 2, 1]
+    let five = bincount([1, 1, 2], .Some(5))?
+    assert five.shape().to_vec() == [5] && five.as_slice().to_vec() == [0, 2, 1, 0, 0]
+    let none: Vec<i64> = []
+    assert bincount(none)?.shape().to_vec() == [0]
+    assert bincount(none, .Some(0))?.len() == 0
+    assert bincount(none, .Some(3))?.as_slice().to_vec() == [0, 0, 0]
+    let a = Tensor.from_vec<f64>([3, 2], [1.0, 9.0, 7.0, 3.0, 5.0, 6.0])?
+    assert bincount(a.argmax_axis(1)?.to_i64(), .Some(3))?.as_slice().to_vec() == [1, 2, 0]
+}
+
+test "bincount refuses labels that are negative or beyond the classes" {
+    assert (try bincount([0, -1, 2])) is .Err(.Index { axis: 0, index: -1, size: 3 })
+    assert (try bincount([-1])) is .Err(.Index { axis: 0, index: -1, size: 0 })
+    assert (try bincount([0, -1], .Some(4))) is .Err(.Index { axis: 0, index: -1, size: 4 })
+    assert (try bincount([0, 3], .Some(3))) is .Err(.Index { axis: 0, index: 3, size: 3 })
+    assert (try bincount([0], .Some(0))) is .Err(.Index { axis: 0, index: 0, size: 0 })
+    // Sizes that cannot exist fail before memory is allocated.
+    assert (try bincount([0, std.i64.MAX])) is .Err(.ShapeOverflow)
+    assert (try bincount([0], .Some(std.u64.MAX))) is .Err(.ShapeOverflow)
+}
+
+test "bincount agrees with one search for each label" (seed: u64, mut t: std.Tape) {
+    let classes = 1 + t.pick(9)
+    let labels: Vec<i64> = []
+    for _ in 0..t.pick(40) { labels.push(t.pick(classes).to_i64()) }
+    let all = bincount(labels, .Some(classes))?
+    let short = bincount(labels)?
+    assert all.len() == classes && short.len() <= classes
+    for c in 0..classes {
+        let want: u64 = 0
+        for label in labels { if label.to_u64() == c { want += 1 } }
+        assert all.as_slice()[c] == want
+        // Without classes only zeros at the end are left out.
+        if c < short.len() { assert short.as_slice()[c] == want } else { assert want == 0 }
+    }
+    if short.len() > 0 { assert short.as_slice()[short.len() - 1] > 0 }
+}

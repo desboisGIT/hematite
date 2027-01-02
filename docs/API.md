@@ -578,6 +578,22 @@ The same positions pick from another array of that shape, so the order of one ar
 
 To copy whole rows or columns instead, `take` reads `i64`: `x.take(1, best.to_i64())?` with `best` from `x.argmax_axis(1)?`.
 
+`sorted.searchsorted(values, side)?` finds where values belong in a sorted vector, as `np.searchsorted` does. It returns `hematite.Indices` in the shape of
+`values`. Each number says how many values of `sorted` stand in front of that place.
+
+```blood
+let edges = hematite.Tensor.from_vec<f64>([4], [0.0, 1.0, 1.0, 3.0])?
+let x = hematite.Tensor.from_vec<f64>([3], [0.5, 1.0, 9.0])?
+let first = edges.searchsorted(x.view())?          // 1, 1, 4
+let after = edges.searchsorted(x.view(), .Right)?  // 1, 3, 4
+```
+
+- **Equal values.** `hematite.Side` says on which side of them the place is. `.Left`, the default, is before them and `.Right` after them. -0 and +0 are equal.
+- **NaN** is larger than every number, which is where `sort` puts it, and equal to another NaN.
+- **The order is not checked,** because that would take longer than the search. If `sorted` is not in rising order, the results lie between 0 and its length
+  but mean nothing. Sort it first with `sort`.
+- `.Rank`: `sorted` has more or fewer than one axis. For a single number, pass `hematite.Tensor.scalar<f64>(x).view()` and read the result with `get([])?`.
+
 ## Unique values and sets
 
 These look at all values of an array, whatever its shape, and none of them can fail. Except for `isin`, the result has one axis, smallest value first.
@@ -596,6 +612,22 @@ The two arrays need not have the same shape.
   `isin` is false for it, and `setdiff1d` keeps the NaN of `a` even if `b` has one. `union1d` returns one NaN. These are the rules of NumPy.
 - **Zeros.** -0 and +0 are one value. The result holds +0. NumPy may return either.
 - Values must be exactly equal. Results of calculations can differ in the last digit, so in f64 `0.1 + 0.2` and `0.3` are two values.
+
+## Counts of labels
+
+`hematite.bincount(labels, classes)?` counts how often each whole number occurs in a list of `i64`, as `np.bincount` does. Number i of the returned
+`hematite.Indices` is the count of label i.
+
+```blood
+let counts = hematite.bincount([1, 1, 2])?             // 0, 2, 1
+let all = hematite.bincount([1, 1, 2], .Some(5))?      // 0, 2, 1, 0, 0
+let wins = hematite.bincount(scores.argmax_axis(1)?.to_i64(), .Some(10))?
+```
+
+- Without `classes` the counts end with the largest label, and no labels give no counts. With it there are exactly that many, so classes without a label at
+  the end count as zero.
+- **Labels from outside.** Without `classes` a single large label decides how much memory the counts take. Pass `classes` for labels that you did not make yourself.
+- `.Index`: a negative label, or one of `classes` or more. NumPy returns a longer result for the second. `.ShapeOverflow`: more counts than an array can have.
 
 ## Histograms
 
@@ -1254,7 +1286,7 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.ShapeOverflow` | Capacity of the requested shape, including nonzero dimensions of empty shapes |
 | `.Length` | Expected and actual element counts for a shape, no bins or fewer than two edges for a histogram, numbers of weights or positions along an axis or of known points for `interp`, or numbers of weights or gradients for an optimizer; also more picks without repeats than positions or positive weights, or a number of frequencies that does not fit `irfft` |
 | `.Rank` | Number of indices, minimum matrix rank, target broadcast rank, axes of `layer_norm`, inputs of `attention`, saved values of `batch_norm_saved`, or an input that must be a vector; also real and imaginary parts with different ranks |
-| `.Axis`, `.Index` | Signed axis or coordinate outside its domain |
+| `.Axis`, `.Index` | Signed axis or coordinate outside its domain, or a label that `bincount` cannot count |
 | `.Permutation`, `.ZeroStep` | Repeated, missing or invalid axis, also in `batch_norm`, a zero slice step, or a zero stride in `conv2d`, `max_pool2d` or `mean_pool2d` |
 | `.NonContiguous` | A reshape would require an element copy |
 | `.Broadcast` | Incompatible extents and their aligned output axis, also between values and their weights or positions; also real and imaginary parts with different shapes |

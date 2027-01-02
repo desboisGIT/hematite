@@ -3966,3 +3966,14 @@ at the three sizes. The machine was shared. No x86 measurements.
   later without changing a result.
 - **Checks.** Every layout and axis of two-dimensional and repeated views against `get`, and NumPy's `take_along_axis` for one to three axes.
 - No timings were taken. Each value is read by its own offset, without the blocks that `take` copies.
+
+## 2027-01-02 · Counts of labels and places in a sorted vector
+
+- **`bincount` takes a list of `i64`**, like the classes of `cross_entropy`, and `Indices.to_i64` turns predictions into one. A label of `classes` or more
+  gives `.Index`, where `minlength` of NumPy returns a longer result: a wrong label should not change the number of classes without a word.
+- **`searchsorted` compares the keys of `sort`**, so NaN and both zeros have the same place in both. The vector is read where the search looks and never copied,
+  so one lookup in a view with steps stays short.
+- **The order is not checked.** That would read the whole vector for each call. The search stays inside it in any case.
+- **Checks.** `searchsorted` against a count of the values in front, for f32 and f64, for a vector with steps and a reversed column, and for values in every
+  layout. `bincount` against one pass for each label. Both against NumPy.
+- No timings were taken. Each value is searched on its own, also if the values are sorted too.

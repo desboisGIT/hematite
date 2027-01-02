@@ -167,3 +167,17 @@ def scientific_cases(seed, rounds):
         a, b = view(shape), view(shape)
         yield case("take_along", a, np.take_along_axis(a[1], np.argsort(b[1], axis=axis, kind="stable"), axis), b, axis=axis)
         yield case("take_largest", a, np.take_along_axis(a[1], np.argmax(a[1], axis=axis, keepdims=True), axis), axis=axis)
+
+    # Both sides of equal values, NaN, infinities and both zeros, with few different values and then with many.
+    for _ in range(rounds):
+        shape = [choose(6) for _ in range(choose(4))]
+        for a, b in ((operand(np.sort(rng.choice(choices, size=choose(20)))), operand(rng.choice(choices, size=shape))),
+                     (operand(np.sort(rng.normal(size=choose(200)))), view(shape))):
+            for right in (False, True):
+                want = np.searchsorted(a[1], b[1], side="right" if right else "left")
+                yield case("searchsorted", a, want, b, keep=right, check="uint")
+        classes = 1 + choose(9)
+        labels = rng.integers(classes, size=choose(30))
+        for fixed in (False, True):
+            want = np.bincount(labels, minlength=classes if fixed else 0)
+            yield case("bincount", operand(labels.astype(float)), want, keep=fixed, check="uint", params=[classes])

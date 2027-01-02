@@ -177,6 +177,8 @@ If you already have a view, pass it as is. Use `let rng = std.rand.seeded(7)` fo
 | Reduce a mask by column | `m.any_axis(0)?`, `m.all_axis(0)?`, `m.count_true_axis(0)?` |
 | Distinct values and counts | `x.unique()`, `x.unique_counts()` with `.values` and `.counts` |
 | Sets | `x.isin(y.view())` gives a mask, `x.intersect1d(y.view())`, `x.union1d(y.view())`, `x.setdiff1d(y.view())` |
+| Count class labels | `hematite.bincount(labels, .Some(classes))?` for a list of `i64`. For predictions, pass `scores.argmax_axis(1)?.to_i64()` |
+| Place in a sorted vector | `sorted.searchsorted(x.view())?` gives `Indices`. `.Right` for the place after equal values. The order is not checked |
 | Histogram | `x.histogram(20)?`, `x.histogram(20, .Some((0.0, 1.0)))?`, `x.histogram_edges([0.0, 1.0, 5.0])?`. Read `h.counts.as_slice()` and `h.edges.as_slice()`. |
 | Interpolate and filter | `x.interp(positions.view(), values.view())?`, `x.convolve(f.view(), .Same)?`, `x.correlate(f.view())?` |
 | Weighted mean | `x.average(w.view())?`, `x.average_axis(axis, w.view())?` |

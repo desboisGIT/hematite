@@ -151,12 +151,12 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 32 | `np.argsort(x)` | `x.argsort()?` | Always stable. NaN last. Returns `Indices`, whole numbers. |
 | – | `np.take_along_axis(a, np.argsort(a, axis=0), axis=0)` | `a.take_along(0, a.argsort(0)?)?` | Takes `Indices`, as `argmax_axis` with `.Keep` also returns. NumPy broadcasts here. Hematite wants matching shapes. |
 | 37 | `np.sort(x)` | `x.sort()?` | Sorted copy along an axis, the last by default. NaN last. |
-| 38 | `np.bincount([1, 1, 2])` | [#108](https://github.com/desboisGIT/hematite/issues/108) | No counts indexed by integer labels. |
+| 38 | `np.bincount([1, 1, 2])` | `hematite.bincount([1, 1, 2])?` | Returns `Indices`, whole numbers. No weights. For `minlength`, pass `.Some(classes)`. A larger label then gives an error. |
 | 43 | `np.flatnonzero(x)` | [#107](https://github.com/desboisGIT/hematite/issues/107) | No list of flat positions. |
 | 44 | `np.isfinite(z)` | `z.is_finite()` | Mask excludes NaN and both infinities. |
 | 52 | `np.nonzero(a)` | [#107](https://github.com/desboisGIT/hematite/issues/107) | No coordinate arrays for matches. |
 | 63 | `np.argmax(a)` | `a.argmax()?` | Flat u64 index. First tie or first NaN wins. |
-| 66 | `np.searchsorted(y, 3.)` | [#108](https://github.com/desboisGIT/hematite/issues/108) | No insertion positions in sorted arrays. |
+| 66 | `np.searchsorted(y, 3.)` | `y.searchsorted(s)?.get([])?` | Returns `Indices` in the shape of `s`. Pass `.Right` for the other side of equal values. NaN last. No `sorter`. |
 | 70 | `np.allclose(a, b)` | `a.allclose(b)?` | Broadcasts inputs and compares with relative and absolute tolerances. `rtol` is relative to `b`. |
 | 86 | `np.argmin(a)` | `a.argmin()?` | Flat u64 index. Empty input gives an error. |
 

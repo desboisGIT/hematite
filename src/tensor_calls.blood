@@ -272,6 +272,9 @@ pub fn Tensor.round<T: Element + Copy + std.Storable>(v: Tensor<T>) -> Tensor<T>
 /// Like `View.scale`. Every element multiplied by one plain number, in a new tensor of the same shape.
 pub fn Tensor.scale<T: Element + Copy + std.Storable>(x: Tensor<T>, by: f64) -> Tensor<T> fails { Error } { x.view().scale(by)? }
 
+/// Like `View.searchsorted`. The position where each of `values` belongs in `sorted`, one axis that must be in rising order with NaN last, as from `sort`.
+pub fn Tensor.searchsorted<T: Element + Copy + std.Storable>(sorted: Tensor<T>, values: View<T>, side: Side = .Left) -> Indices fails { Error } { sorted.view().searchsorted(values, side)? }
+
 /// Like `View.select`. Fix one coordinate and drop its axis, e.g.
 pub fn Tensor.select<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64, index: i64) -> View<T> fails { Error } { v.view().select(axis, index)? }
 
