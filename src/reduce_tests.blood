@@ -529,3 +529,94 @@ test "extrema keep scalar bits at every vector boundary and NaN position" (seed:
     generated_extrema<f32>(mut t)?
     generated_extrema<f64>(mut t)?
 }
+
+priv fn check_column_totals<T: Element + Copy + std.Storable>(v: View<T>) fails { Error } {
+    let g = groups(v, 0, .Drop)?
+    if g.size > 0 && g.count < 256 {
+        for op in [Reduction.Min, Reduction.Max] {
+            let result = v.reduce_axis(0, op)?
+            for j in 0..g.count {
+                let s = group_at(g, v, j)
+                assert extreme_bits(result.as_slice()[j], Element.narrow<T>(stripe(v.data, op, s.base, s.stride, s.size)))
+            }
+        }
+    }
+    for op in [Reduction.Sum, Reduction.Mean] {
+        if op == .Mean && g.size == 0 && g.count != 0 {
+            assert (try v.reduce_axis(0, op)) is .Err(.EmptyReduction)
+            assert (try v.nan_reduce_axis(0, op)) is .Err(.EmptyReduction)
+            continue
+        }
+        let all = v.reduce_axis(0, op)?
+        assert all.len() == g.count
+        for j in 0..g.count {
+            let s = group_at(g, v, j)
+            assert extreme_bits(all.as_slice()[j], Element.narrow<T>(stripe(v.data, op, s.base, s.stride, s.size)))
+        }
+        // The NaN tail depends on the width alone. Exercise it with short columns.
+        if g.size < 256 {
+            let valid = v.nan_reduce_axis(-2, op)?
+            assert valid.len() == g.count
+            for j in 0..g.count {
+                let xs = present(v, group_at(g, v, j))
+                assert extreme_bits(valid.as_slice()[j], Element.narrow<T>(stripe<f64>(xs, op, 0, 1, xs.len())))
+            }
+        }
+    }
+}
+
+priv fn check_tall_columns<T: Element + Copy + std.Storable>(m: u64, n: u64, layout: u64) fails { Error } {
+    let a = Tensor.full<T>([m, n + 2], Element.narrow<T>(1.0))?
+    for i in 0..m {
+        for j in 0..n { a.data[i * (n + 2) + j + 1] = Element.narrow<T>((1 + (i * 13 + j) % 31).to_f64()) }
+    }
+    if m >= 3 && n >= 4 {
+        a.data[n] = Element.narrow<T>(std.f64.NAN)
+        a.data[n - 1] = Element.narrow<T>(std.f64.INFINITY)
+        a.data[n - 2] = Element.narrow<T>(1e30)
+        a.data[3 * n + 2] = Element.narrow<T>(-1e30)
+    }
+    if n >= 32 && m > 0 {
+        for i in 0..m { a.data[i * (n + 2) + 2] = Element.narrow<T>(if i % 2 == 0 { -0.0 } else { 0.0 }) }
+        a.data[3] = Element.narrow<T>(std.f64.from_bits(0xfff8123456789abc))
+        a.data[31] = Element.narrow<T>(std.f64.NEG_INFINITY)
+        if n >= 64 { a.data[60] = Element.narrow<T>(std.f64.INFINITY) }
+    }
+    if m >= 256 && n >= 256 {
+        let pitch = n + 2
+        a.data[150] = Element.narrow<T>(std.f64.MAX)
+        a.data[pitch + 150] = Element.narrow<T>(std.f64.MAX)
+        a.data[250] = Element.narrow<T>(1e30)
+        a.data[255 * pitch + 250] = Element.narrow<T>(-1e30)
+    }
+    let v = a.slice(1, Slice { start: .Some(1), stop: .Some(-1) })?
+    if layout == 1 { check_column_totals(v.slice(0, Slice { step: -1 })?)? }
+    else if layout == 2 && m > 0 { check_column_totals(v.slice(0, Slice { stop: .Some(1) })?.broadcast_to([m, n])?)? }
+    else { check_column_totals(v)? }
+}
+
+test "short NaN tails keep scalar column bits" (seed: u64, mut t: std.Tape) {
+    let m = t.pick(16)
+    let n = t.pick(34)
+    check_tall_columns<f32>(m, n, t.pick(3))?
+    check_tall_columns<f64>(m, n, t.pick(3))?
+}
+
+test "paired sums and wide extrema keep scalar column bits" (seed: u64, mut t: std.Tape) {
+    let m = 256 + t.pick(8)
+    let n = 64 + t.pick(32)
+    check_tall_columns<f32>(m, n, t.pick(3))?
+    check_tall_columns<f64>(m, n, t.pick(3))?
+}
+
+test "four rows of 256 columns keep scalar sum and mean bits" (seed: u64, mut t: std.Tape) {
+    check_tall_columns<f64>(256 + t.pick(8), 256 + t.pick(32), t.pick(3))?
+}
+
+test "the second block can need compensation after the first one succeeds" {
+    let a = Tensor.full<f32>([256, 35], 1.0)?
+    a.data[17] = 1e30
+    a.data[87] = -1e30
+    let sums = a.reduce_axis(0, .Sum)?
+    for j in 0..35 { assert sums.as_slice()[j] == if j == 17 { 254.0f32 } else { 256.0f32 } }
+}

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Sums and means of the columns of a 1024 × 1024 matrix are 1.3 to 1.7 times as fast on two AMD processors. Means of ten columns that skip NaN are 1.5 to 1.7 times as fast on an AMD EPYC and 1.3 times on an Apple M4. All of them keep their bits.
 - f32 `pow` with an exponent such as 3 or 0.7 is about 1.4 times as fast, and f64 `tan` 1.1 times, on an Apple M4 and an AMD EPYC server. The results keep their bits.
 - `Tensor.linspace` is 2.5 to 2.7 times as fast on an Apple M4 and about 4 times on an AMD EPYC server. f64 `log`, `exp` and `log1p` are about 1.2 times as fast on the EPYC. All of them keep their bits.
 - f32 `expm1`, `log1p` and `tan` are 1.4 to 2.0 times as fast as before on an Apple M4, and 1.7 to 2.7 times on an AMD EPYC server. The last digit of f32 results can change.

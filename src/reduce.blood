@@ -466,6 +466,24 @@ priv fn load_columns<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, i:
     Element.four<T>(v.data, at.to_u64())
 }
 
+// The same operations as lost. Multiplication by -1 is exact. Using fused
+// subtraction lets the processor share the work between add and multiply units.
+@inline(always)
+priv fn add_columns<T: Element + Copy + std.Storable>(mut s: LaneSums, xs: [T]) {
+    let negative = std.simd.f64x4.splat(-1.0)
+    for k in 0..4 {
+        let x = s.total[k]
+        let y = Element.four<T>(xs, 4 * k)
+        let sum = x + y
+        let part = sum - x
+        let rest = std.simd.f64x4.fma(part, negative, sum)
+        let left = std.simd.f64x4.fma(rest, negative, x)
+        let right = std.simd.f64x4.fma(part, negative, y)
+        s.correction[k] = s.correction[k] + (left + right)
+        s.total[k] = sum
+    }
+}
+
 // Compensated sums of 16 neighbouring columns, with the numbers of accept_four as long as nothing overflows.
 priv fn sixteen_sums<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, j: u64) -> LaneSums {
     let s = lane_sums()
@@ -473,7 +491,7 @@ priv fn sixteen_sums<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, j:
     for i in 0..g.size {
         let row = v.data[(at + i.to_i64() * g.stride).to_u64()..]
         let xs = row[0..16]
-        for k in 0..4 { add_four<f64>(mut s, k, Element.four<T>(xs, 4 * k)) }
+        add_columns(mut s, xs)
     }
     s
 }
@@ -485,22 +503,33 @@ priv struct SingleSums {
     largest: [simd<f32, 8>; 2]
 }
 
-priv fn single_sums(data: [f32], base: i64, stride: i64, size: u64) -> SingleSums {
-    let s = lane_sums()
+priv fn empty_single_sums() -> SingleSums {
     let zero = std.simd.f32x8.splat(0.0)
-    let most = [zero, zero]
+    SingleSums { sums: lane_sums(), largest: [zero, zero] }
+}
+
+@inline(always)
+priv fn add_singles(mut s: SingleSums, xs: [f32]) {
+    for k in 0..4 { add_four<f32>(mut s.sums, k, Element.four<f32>(xs, 4 * k)) }
+    for k in 0..2 { s.largest[k] = std.simd.f32x8.max(s.largest[k], std.simd.f32x8.abs(std.simd.f32x8.load_slice(xs, 8 * k))) }
+}
+
+priv fn single_sums(data: [f32], base: i64, stride: i64, size: u64) -> SingleSums {
+    let s = empty_single_sums()
     for i in 0..size {
         let row = data[(base + i.to_i64() * stride).to_u64()..]
-        let xs = row[0..16]
-        for k in 0..4 { add_four<f32>(mut s, k, Element.four<f32>(xs, 4 * k)) }
-        for k in 0..2 { most[k] = std.simd.f32x8.max(most[k], std.simd.f32x8.abs(std.simd.f32x8.load_slice(xs, 8 * k))) }
+        add_singles(mut s, row[0..16])
     }
-    SingleSums { sums: s, largest: most }
+    s
 }
 
 // The f32 results of 16 columns, or None if a compensated sum could round to another f32.
 priv fn single_columns<T: Element + Copy + std.Storable>(xs: [f32], g: Groups, base: i64, divisor: f64) -> Option<[T; 16]> {
     let s = single_sums(xs, base, g.stride, g.size)
+    round_columns<T>(s, g, divisor)
+}
+
+priv fn round_columns<T: Element + Copy + std.Storable>(s: SingleSums, g: Groups, divisor: f64) -> Option<[T; 16]> {
     let n = g.size.to_f64()
     let out = [Element.narrow<T>(0.0); 16]
     for k in 0..16 {
@@ -523,7 +552,14 @@ priv fn sixteen_columns<T: Element + Copy + std.Storable>(v: View<T>, g: Groups,
     if Element.values<T>(v.data) is .Single(xs) {
         if single_columns<T>(xs, g, v.layout.base + j.to_i64(), divisor) is .Some(out) { return .Some(out) }
     }
-    let s = sixteen_sums(v, g, j)
+    compensated_columns(v, g, j, divisor)
+}
+
+priv fn compensated_columns<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, j: u64, divisor: f64) -> Option<[T; 16]> {
+    finish_columns<T>(sixteen_sums(v, g, j), divisor)
+}
+
+priv fn finish_columns<T: Element + Copy + std.Storable>(s: LaneSums, divisor: f64) -> Option<[T; 16]> {
     let out = [Element.narrow<T>(0.0); 16]
     for k in 0..4 {
         let totals = std.simd.f64x4.to_array(s.total[k])
@@ -538,7 +574,80 @@ priv fn sixteen_columns<T: Element + Copy + std.Storable>(v: View<T>, g: Groups,
     .Some(out)
 }
 
+// Read two blocks per row on tall matrices. Only repeat a block if its rounding is uncertain.
+@inline(never)
+priv fn paired_columns<T: Element + Copy + std.Storable>(xs: [f32], v: View<T>, g: Groups, op: Reduction, mut data: Vec<T>) {
+    let divisor = if op == .Mean { g.size.to_f64() } else { 1.0 }
+    while g.count - data.len() >= 32 {
+        let at = v.layout.base + data.len().to_i64()
+        let pair = [empty_single_sums(), empty_single_sums()]
+        for i in 0..g.size {
+            let row = xs[(at + i.to_i64() * g.stride).to_u64()..]
+            let block = row[0..32]
+            add_singles(mut pair[0], block[0..16])
+            add_singles(mut pair[1], block[16..32])
+        }
+        for b in 0..2 {
+            let values = round_columns<T>(pair[b], g, divisor)
+            if values is .None { values = compensated_columns(v, g, data.len(), divisor) }
+            if values is .Some(out) {
+                data.items.copy_from_slice(data.len(), out, 0, 16)
+            } else { return }
+        }
+    }
+}
+
+@inline(always)
+priv fn column_block<T: Element + Copy + std.Storable>(xs: [T], at: i64, stride: i64, i: u64) -> [T] {
+    let row = xs[(at + i.to_i64() * stride).to_u64()..]
+    row[0..256]
+}
+
+// Keep the totals and corrections for 256 columns in L1. Read each block of
+// sixteen totals once for four rows. A failed block resumes in the old loop.
+@inline(never)
+priv fn tiled_columns<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, op: Reduction, mut data: Vec<T>) {
+    let divisor = if op == .Mean { g.size.to_f64() } else { 1.0 }
+    while g.count - data.len() >= 256 {
+        let sums = [
+            lane_sums(), lane_sums(), lane_sums(), lane_sums(),
+            lane_sums(), lane_sums(), lane_sums(), lane_sums(),
+            lane_sums(), lane_sums(), lane_sums(), lane_sums(),
+            lane_sums(), lane_sums(), lane_sums(), lane_sums(),
+        ]
+        let at = v.layout.base + data.len().to_i64()
+        let i: u64 = 0
+        while g.size - i >= 4 {
+            let a = column_block(v.data, at, g.stride, i)
+            let b = column_block(v.data, at, g.stride, i + 1)
+            let c = column_block(v.data, at, g.stride, i + 2)
+            let d = column_block(v.data, at, g.stride, i + 3)
+            for k in 0..16 {
+                let j = 16 * k
+                add_columns(mut sums[k], a[j..j + 16])
+                add_columns(mut sums[k], b[j..j + 16])
+                add_columns(mut sums[k], c[j..j + 16])
+                add_columns(mut sums[k], d[j..j + 16])
+            }
+            i += 4
+        }
+        for r in i..g.size {
+            let row = column_block(v.data, at, g.stride, r)
+            for k in 0..16 { add_columns(mut sums[k], row[16 * k..16 * k + 16]) }
+        }
+        for k in 0..16 {
+            if finish_columns<T>(sums[k], divisor) is .Some(out) {
+                data.items.copy_from_slice(data.len(), out, 0, 16)
+            } else { return }
+        }
+    }
+}
+
 priv fn column_sums<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, op: Reduction, mut data: Vec<T>) {
+    if g.size >= 256 && g.count >= 32 {
+        if Element.values<T>(v.data) is .Single(xs) { paired_columns(xs, v, g, op, mut data) }
+    }
+    if compensates<T>() && g.size >= 256 && g.count >= 256 { tiled_columns(v, g, op, mut data) }
     // Columns before this one have failed in a group of 16.
     let careful: u64 = 0
     while g.count - data.len() >= 4 {

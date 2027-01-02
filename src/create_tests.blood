@@ -176,3 +176,9 @@ test "linspace blocks and tails match scalar bits" {
         check_linspace<f64>(n)?
     }
 }
+
+test "normal batches stop after the last accepted pair" (seed: u64, mut t: std.Tape) {
+    let n = t.pick(257)
+    check_normal<f32>(n, seed)?
+    check_normal<f64>(n, seed)?
+}
