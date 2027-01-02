@@ -305,6 +305,9 @@ pub fn Tensor.slices<T: Element + Copy + std.Storable>(v: Tensor<T>, slices: [Sl
 /// Like `View.solve`. Solve a x = b for a square matrix or a stack of them.
 pub fn Tensor.solve<T: Element + Copy + std.Storable>(a: Tensor<T>, b: View<T>) -> Tensor<T> fails { Error } { a.view().solve(b)? }
 
+/// Like `View.solve_triangular`. Solve a x = b for a lower or upper triangular matrix, such as a factor from `cholesky`.
+pub fn Tensor.solve_triangular<T: Element + Copy + std.Storable>(a: Tensor<T>, b: View<T>, half: Triangle = .Lower) -> Tensor<T> fails { Error } { a.view().solve_triangular(b, half)? }
+
 /// Like `View.sort`. A new array with the values along the axis in rising order, NaN last.
 pub fn Tensor.sort<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64 = -1) -> Tensor<T> fails { Error } { v.view().sort(axis)? }
 

@@ -244,13 +244,28 @@ priv fn solve_leaf(mut b: [f64], at: u64, row: u64, back: bool, cols: u64, t: [f
 
 // The same for one column, with sums along the rows of t.
 @overflow(wrap)
-priv fn solve_column(mut b: [f64], t: [f64], n: u64, forward: bool) {
+priv fn solve_column(mut b: [f64], t: [f64], n: u64, forward: bool, unit: bool) {
     for step in 0..n {
         let i = if forward { step } else { n - 1 - step }
         let from = if forward { 0 } else { i + 1 }
         let sum = b[i] - linalg.dot_run(t, i * n + from, b, from, step)
-        b[i] = if forward { sum } else { sum / t[i * n + i] }
+        b[i] = if unit { sum } else { sum / t[i * n + i] }
     }
+}
+
+// Solve t x = b in place for one triangle of the n by n matrix t. The other triangle is not read. `b` has `cols` columns.
+@overflow(wrap)
+priv fn solve_half(t: [f64], n: u64, mut b: [f64], cols: u64, lower: bool) {
+    if cols < 4 {
+        for c in 0..cols {
+            let column = column_of(b, cols, c)
+            solve_column(mut column, t, n, lower, false)
+            put_column(mut b, cols, c, column)
+        }
+        return
+    }
+    let w = new_panels()
+    solve_triangle(mut b, 0, cols, cols, .Some(t), Place { at: 0, down: n, along: 1 }, n, lower, false, mut w)
 }
 
 /// P a = L U, with L below the diagonal and ones on it.
@@ -362,8 +377,8 @@ priv fn Lu.solve(f: Lu, move b: Vec<f64>, cols: u64) -> Vec<f64> fails { linalg.
         let column = Vec.filled(n, 0.0f64)
         for c in 0..cols {
             for i in 0..n { column[i] = b[i * cols + c] }
-            solve_column(mut column, f.lu, n, true)
-            solve_column(mut column, f.lu, n, false)
+            solve_column(mut column, f.lu, n, true, true)
+            solve_column(mut column, f.lu, n, false, false)
             for i in 0..n { b[i * cols + c] = column[i] }
         }
         return b
@@ -702,6 +717,23 @@ priv fn solve_wide(a: [f64], b: [f64], n: u64, cols: u64) -> Vec<f64> fails { li
         for i in 0..n { out[i * cols + c] = x[i].narrow() }
     }
     out
+}
+
+// The columns of x = `solve_half` of b that are not finite, once more with numbers that cannot overflow.
+@overflow(wrap)
+priv fn finish_half(t: [f64], n: u64, b: [f64], mut x: [f64], cols: u64, lower: bool) {
+    let whole = wides(t)
+    for c in 0..cols {
+        if all_finite(column_of(x, cols, c)) { continue }
+        let y = Vec.filled(n, WIDE_ZERO)
+        for step in 0..n {
+            let i = if lower { step } else { n - 1 - step }
+            let (from, to) = if lower { (0u64, i) } else { (i + 1, n) }
+            let row = i * n
+            y[i] = wide_less_row(wide_of(b[i * cols + c], 0), whole[row + from..row + to], y[from..to]).over(whole[row + i])
+        }
+        for i in 0..n { x[i * cols + c] = y[i].narrow() }
+    }
 }
 
 // z - row x.

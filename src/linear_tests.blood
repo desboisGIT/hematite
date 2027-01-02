@@ -216,3 +216,125 @@ test "the default rank tolerance follows the element type" {
     let c = a.view().convert<f64, f32>()
     assert c.view().least_squares(b.view().convert<f64, f32>().view())?.rank == 1
 }
+
+test "solve_triangular solves with either half and never reads the other" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(40)
+    let cols = 1 + t.pick(9)
+    let rng = std.rand.seeded(seed)
+    let noise = Tensor.normal<f64>([n, n], mut rng)?.into_vec()
+    let junk = [std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY, 7.0]
+    let clean: Vec<f64> = []
+    let dirty: Vec<f64> = []
+    for i in 0..n {
+        for j in 0..n {
+            let v = noise[i * n + j]
+            // Small values beside the diagonal keep the condition number small.
+            let own = if i == j { if v < 0.0 { v - 1.0 } else { v + 1.0 } } else { v / n.to_f64() }
+            clean.push(if j > i { 0.0 } else { own })
+            dirty.push(if j > i { junk[(i + j) % 4] } else { own })
+        }
+    }
+    let low = Tensor.from_vec<f64>([n, n], clean)?
+    let messy = Tensor.from_vec<f64>([n, n], dirty)?
+    let x = Tensor.normal<f64>([n, cols], mut rng)?
+    let b = times(low.view(), x.view())?
+    let found = messy.view().solve_triangular(b.view())?
+    assert found.shape() == [n, cols]
+    assert gap(found.view(), x.view())? < 1.0e-12
+    same_bits(found.view(), low.view().solve_triangular(b.view())?.view())
+    let one = messy.view().solve_triangular(b.view().select(1, -1)?)?
+    assert one.shape() == [n]
+    assert gap(one.view(), x.view().select(1, -1)?)? < 1.0e-12
+    // The transposed view is an upper triangle, and so is the matrix with both axes reversed.
+    let turned = messy.view().transpose()?
+    let c = times(low.view().transpose()?, x.view())?
+    let up = turned.solve_triangular(c.view(), .Upper)?
+    assert gap(up.view(), x.view())? < 1.0e-12
+    same_bits(up.view(), turned.to_tensor().view().solve_triangular(c.view(), .Upper)?.view())
+    let back = Slice { step: -1 }
+    let reversed = messy.view().slices([back, back])?.solve_triangular(b.view().slice(0, back)?, .Upper)?
+    assert gap(reversed.view().slice(0, back)?, x.view())? < 1.0e-12
+}
+
+test "solving with both halves of a Cholesky factor agrees with solve" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(30)
+    let rng = std.rand.seeded(seed)
+    let x = Tensor.normal<f64>([2 * n + 4, n], mut rng)?
+    let a = times(x.view().transpose()?, x.view())?
+    let l = a.view().cholesky()?
+    for cols in [1u64, 5] {
+        let b = Tensor.normal<f64>([n, cols], mut rng)?
+        let y = l.view().solve_triangular(b.view())?
+        let z = l.view().transpose()?.solve_triangular(y.view(), .Upper)?
+        let want = a.view().solve(b.view())?
+        assert gap(z.view(), want.view())? <= 1.0e-10 * largest(want.view())?
+    }
+}
+
+test "solve_triangular of f32 works in f64 and rounds once" (seed: u64, mut t: std.Tape) {
+    let n = 1 + t.pick(12)
+    let rng = std.rand.seeded(seed)
+    let a = Tensor.normal<f32>([n, n], mut rng)?
+    let b = Tensor.normal<f32>([n, 2], mut rng)?
+    let wide = a.view().convert<f32, f64>()
+    for half in [Triangle.Lower, Triangle.Upper] {
+        let x = a.view().solve_triangular(b.view(), half)?
+        let y = wide.view().solve_triangular(b.view().convert<f32, f64>().view(), half)?
+        for i in 0..2 * n { assert x.as_slice()[i] == y.as_slice()[i].to_f32() }
+    }
+}
+
+priv fn two_to(power: f64) -> f64 { std.f64.pow(2.0, power) }
+
+test "solve_triangular gives no infinity for an overflow on the way" {
+    // The second row needs 2^1400 for an answer of -2^400. In the next column nothing overflows.
+    let a = Tensor.from_vec<f64>([2, 2], [1.0, 0.0, two_to(700.0), two_to(1000.0)])?
+    let b = Tensor.from_vec<f64>([2, 2], [two_to(700.0), 1.0, 0.0, two_to(1000.0)])?
+    let x = a.view().solve_triangular(b.view())?
+    assert x.as_slice() == [two_to(700.0), 1.0, -two_to(400.0), 1.0]
+    let back = Slice { step: -1 }
+    let y = a.view().slices([back, back])?.solve_triangular(b.view().slice(0, back)?, .Upper)?
+    assert y.as_slice() == [-two_to(400.0), 1.0, two_to(700.0), 1.0]
+    // Enough columns for the other way through the code.
+    let many = a.view().solve_triangular(b.view().slice(1, Slice { stop: .Some(1) })?.broadcast_to([2, 6])?)?
+    for c in 0..6 { assert many.as_slice()[c] == two_to(700.0) && many.as_slice()[6 + c] == -two_to(400.0) }
+    // The inverse of this pivot is infinite, the answer is not.
+    let tiny = Tensor.from_vec<f64>([1, 1], [two_to(-1060.0)])?
+    assert tiny.view().solve_triangular(tiny.view())?.as_slice() == [1.0]
+    // This answer is out of range.
+    let far = tiny.view().solve_triangular(Tensor.from_vec<f64>([1], [-1.0])?.view())?
+    assert far.as_slice() == [-std.f64.INFINITY]
+}
+
+test "solve_triangular refuses what solve refuses" {
+    let a = Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 3.0, 4.0])?
+    let b = Tensor.ones<f64>([2])?
+    for zero in [0.0f64, -0.0] {
+        let flat = Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 3.0, zero])?
+        for half in [Triangle.Lower, Triangle.Upper] {
+            assert (try flat.view().solve_triangular(b.view(), half)) is .Err(.Singular)
+            // Also without a right-hand side.
+            assert (try flat.view().solve_triangular(Tensor.zeros<f64>([2, 0])?.view(), half)) is .Err(.Singular)
+        }
+    }
+    for value in [std.f64.NAN, std.f64.INFINITY, -std.f64.INFINITY] {
+        let side = Tensor.from_vec<f64>([2], [1.0, value])?
+        assert (try a.view().solve_triangular(side.view())) is .Err(.NotFinite)
+        let low = Tensor.from_vec<f64>([2, 2], [1.0, 2.0, value, 4.0])?
+        assert (try low.view().solve_triangular(b.view())) is .Err(.NotFinite)
+        assert low.view().solve_triangular(b.view(), .Upper)?.as_slice() == [0.5, 0.25]
+        let corner = Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 3.0, value])?
+        assert (try corner.view().solve_triangular(b.view())) is .Err(.NotFinite)
+        assert (try corner.view().solve_triangular(b.view(), .Upper)) is .Err(.NotFinite)
+    }
+    assert (try Tensor.ones<f64>([2, 3])?.view().solve_triangular(b.view())) is .Err(.NotSquare)
+    assert (try b.view().solve_triangular(b.view())) is .Err(.Rank)
+    assert (try Tensor.ones<f64>([1, 2, 2])?.view().solve_triangular(b.view())) is .Err(.Rank)
+    assert (try a.view().solve_triangular(Tensor.ones<f64>([1, 2, 2])?.view())) is .Err(.Rank)
+    assert (try a.view().solve_triangular(Tensor.scalar<f64>(1.0).view())) is .Err(.Rank)
+    assert (try a.view().solve_triangular(Tensor.ones<f64>([3])?.view())) is .Err(.RightSide)
+    assert a.view().solve_triangular(Tensor.zeros<f64>([2, 0])?.view())?.shape() == [2, 0]
+    let none = Tensor.zeros<f64>([0, 0])?
+    for shape in [[0u64, 3], [0, 0]] { assert none.view().solve_triangular(Tensor.zeros<f64>(shape)?.view())?.shape() == shape }
+    assert none.view().solve_triangular(Tensor.zeros<f64>([0])?.view(), .Upper)?.shape() == [0]
+}

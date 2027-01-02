@@ -1230,6 +1230,7 @@ These need no BLAS provider and fail only with `hematite.Error`.
 | Operation | Result |
 |---|---|
 | `a.solve(b)?` | x with a x = b, for a square matrix. `b` is a vector or a matrix of columns, and the result has its shape. Both can be [stacks](#stacks-of-matrices). |
+| `a.solve_triangular(b, half)?` | x with a x = b, for one lower or upper [triangular matrix](#triangular-systems). `b` is a vector or a matrix of columns. |
 | `a.least_squares(b, tolerance)?` | `x` minimizing the error of a x = b, with the `rank` and `singular_values` of `a`. When many answers fit, `x` is the shortest. |
 | `a.trace()?` | The sum of the main diagonal of one matrix, added as in `sum`. An empty matrix gives 0. Any rank other than two returns `Rank`. |
 | `a.inverse()?`, `a.determinant()?` | For square matrices. Prefer `solve` to multiplying by an inverse. A determinant overflows or underflows only when the result itself is out of range. |
@@ -1251,6 +1252,23 @@ This takes from 3 to more than 100 times as long. Rounding can still make the an
 Values below about 1e-292 are stored with fewer digits once they become smaller than 2.2e-308 on the way. Results that depend on them have a larger error.
 Empty matrices are valid.
 
+### Triangular systems
+
+`a.solve_triangular(b, half)?` takes `hematite.Triangle.Lower`, the default, or `.Upper`. It never reads the other triangle, so you can pass a matrix that holds
+something else there. After one `cholesky`, it solves for any number of right-hand sides without factoring again:
+
+```blood
+let l = a.cholesky()?
+let y = l.solve_triangular(b.view())?
+let x = l.view().transpose()?.solve_triangular(y.view(), .Upper)?  // as a.solve(b.view())?
+```
+
+- `.Singular`: an exact zero on the diagonal, also when `b` has no columns. A very small value there gives a result with a large error.
+- `.NotFinite`: NaN or infinity in `b`, as in `solve`, or in the chosen triangle of `a`.
+- `.Rank`: a stack of matrices or of right-hand sides. Call it once for each matrix.
+- An infinity in the result means that the answer is too large for the element type. When only a sum on the way is too large, that column is solved again with
+  numbers that cannot overflow, which takes longer.
+
 ### Stacks of matrices
 
 `solve`, `inverse`, `qr`, `svd`, `eigen_symmetric` and `cholesky` also take many matrices in one call. The last two axes are the matrix, and any number of
@@ -1269,7 +1287,7 @@ let x = a.solve(b)?    // a: [1000, 3, 3], b: [1000, 3, 2], x: [1000, 3, 2]
   input has values, but no matrix is called singular, because none is solved.
 - **Memory.** `cholesky`, `eigen_symmetric`, and `solve` and `inverse` below 16 rows copy the whole stack to f64 first.
 
-`determinant`, `least_squares`, and `solve` and `cholesky` of a [graph](#gradients) take one matrix only and refuse a stack with `Rank`.
+`determinant`, `least_squares`, `solve_triangular`, and `solve` and `cholesky` of a [graph](#gradients) take one matrix only and refuse a stack with `Rank`.
 
 In `svd`, `eigen_symmetric` and `least_squares`, all values are right to about the precision of the largest one. When some rows or columns are more than a
 thousand times smaller than others, `svd` and `eigen_symmetric` use a slower method that can keep more digits of small values.

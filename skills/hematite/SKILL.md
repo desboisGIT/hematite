@@ -189,6 +189,7 @@ If you already have a view, pass it as is. Use `let rng = std.rand.seeded(7)` fo
 | Write into part of tensor `t` | `t.assign([rows, columns], x.view())?`, `t.fill([rows], 0.0)?` with `Slice` values |
 | Change element type | `x.convert<f64, f32>()` |
 | Solve a x = b, or fit it | `a.solve(b.view())?`, `a.least_squares(b.view())?.x` |
+| Solve with a triangular matrix | `l.solve_triangular(b.view())?` with `l` from `a.cholesky()?`, then `l.view().transpose()?.solve_triangular(y.view(), .Upper)?` |
 | Contract arrays with BLAS | `hematite.einsum("bij,bjk->bik", [a.view(), b.view()])?` |
 | Factor a matrix or stack | `a.inverse()?`, `a.qr()?`, `a.svd()?`, `a.cholesky()?`, `a.eigen_symmetric()?` |
 | Update a tensor `t` in place, like `t += x` | `t.apply(.Add, x.view())?`, also `.Sub`, `.Mul` and `.Div` |
