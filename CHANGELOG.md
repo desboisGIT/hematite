@@ -12,7 +12,7 @@
   By [@Nitjsefnie](https://github.com/Nitjsefnie).
 - Solve with a [triangular matrix](docs/API.md#triangular-systems), such as a factor from `cholesky`, without factoring it again: `solve_triangular`.
   By [@Nitjsefnie](https://github.com/Nitjsefnie).
-- Fixed: the determinant of a matrix with values near both 2^600 and 2^-600, or further apart, could be 0 or have the wrong sign.
+- Fixed: the determinant of a matrix whose values differ in size by more than about 1e100 could be 0, infinite or have the wrong sign.
 
 ## v0.6.0 · Faster than NumPy in most of our test programs
 

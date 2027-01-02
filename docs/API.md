@@ -1248,6 +1248,7 @@ infinity included, affects them.
 large error, so look at the singular values when that matters.
 When elimination overflows in `solve`, `inverse` or `determinant`, the call runs it again with numbers that cannot overflow. So an overflow never gives an ordinary but wrong number.
 `solve` and `inverse` also do this for values above 1e289 beside much smaller ones, and when rounding left a zero pivot in a matrix whose sizes differ by more than a factor of 1e100.
+`determinant` does it when such a matrix has an inverse so large that rounding could lose the result.
 This takes from 3 to more than 100 times as long. Rounding can still make the answer of a nearly singular matrix wrong.
 Values below about 1e-292 are stored with fewer digits once they become smaller than 2.2e-308 on the way. Results that depend on them have a larger error.
 Empty matrices are valid.
@@ -1268,6 +1269,7 @@ let x = l.view().transpose()?.solve_triangular(y.view(), .Upper)?  // as a.solve
 - `.Rank`: a stack of matrices or of right-hand sides. Call it once for each matrix.
 - An infinity in the result means that the answer is too large for the element type. When only a sum on the way is too large, that column is solved again with
   numbers that cannot overflow, which takes longer.
+- A product or quotient below 5e-324 on the way becomes zero, as in `solve`. When the sizes in a system differ by more than about 1e300, this can make an answer wrong.
 
 ### Stacks of matrices
 
