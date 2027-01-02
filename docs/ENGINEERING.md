@@ -4100,3 +4100,16 @@ had four warm-ups and nine samples of eight calls.
 With make check-curves, the largest errors stayed at 0.501893 and
 0.501897 ulp for f32 powers 3 and 0.7, and 0.622156 ulp for f64.
 All 200,000 f64 results from job 9 matched the old bits.
+
+## 2027-01-02 · One quadrant test for f64 tangent
+
+On the same M4, f64 tan took 2.62 ms. Replacing the second division
+with multiplication gave 2.52 ms. Omitting both series gave 2.04 ms.
+Skipping quadrant selection gave 2.09 ms. Keep both divisions and
+series. Reduce the signed angle as in f32. The low bit of the quadrant
+now selects sin/cos or -cos/sin for both parts of the quotient.
+
+With the same inputs and four alternating pairs as pow above, the
+minimum fell from 2.601 to 2.287 ms. Job 11 matched all 200,000 old
+results bit for bit. The largest error in make check-curves stayed
+at 0.691268 ulp.

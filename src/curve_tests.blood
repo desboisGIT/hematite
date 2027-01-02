@@ -177,6 +177,21 @@ test "f32 powers round correctly next to the largest f32" {
     }
 }
 
+test "f64 tangent lanes agree at signed quadrant boundaries" (seed: u64, mut t: std.Tape) {
+    let rng = std.rand.seeded(seed)
+    let xs = Vec.with_capacity<f64>(24)
+    let n = 1 + t.pick(5215)
+    for angle in [n.to_f64() * 1.5707963267948966, (n.to_f64() - 0.5) * 1.5707963267948966] {
+        for j in 0..5 {
+            let x = std.f64.from_bits(angle.to_bits() - 2 + j)
+            xs.push(x)
+            xs.push(-x)
+        }
+    }
+    for i in 0..rng.next() % 4 { xs.push(rng.unit()) }
+    check_curve_slices(View.from_slice<f64>([xs.len()], xs)?, .Tan)?
+}
+
 test "f32 expm1 log1p and tan stay within one ulp near reductions and poles" (seed: u64, mut t: std.Tape) {
     let rng = std.rand.seeded(seed)
     let pole = (1 + t.pick(5215)).to_f64() * 1.5707963267948966
