@@ -4199,8 +4199,24 @@ is multiplied by H in the next step.
 
 - L2 takes the square root of the plain sum of squares from the lanes of `sum`. It is used only from 1e-280 up to the largest f64. Squares lose
   digits below about 1e-308, and the gap leaves room for many such values beside larger ones.
-- Otherwise a second pass divides by the largest absolute value before squaring. f32 squares are added in f64 and never overflow there.
+- Otherwise the sum of the absolute values decides. If it is 0, so is the norm. If it is finite, a third pass multiplies by the power of two that brings it near 1, and squares.
+  Only when that sum overflows does a scalar loop divide by the largest value. f32 squares are added in f64 and never overflow there.
 - The result is that value times a square root, so it can round to infinity when the exact norm is within rounding of the largest f64:
   `[1.776817545726079e308, 2.7316664571475983e307]` gives infinity, and `math.hypot` the largest f64. This is accepted.
 - Empty groups give 0 for all three norms, as in NumPy 2.6.0.
-- Not measured: speed, because the change was written without a native toolchain.
+- **Arrays of zeros.** The first version looked for the largest value with the minimum and the maximum, which look at every value again when they find a zero. One pass over the
+  absolute values does not need that.
+- **Times.** Apple M4, best of seven samples in each of two alternating runs, 1024 × 1024, in µs. NumPy 2.6.0 on one thread.
+
+| Norm | Values | f32 first | f32 now | NumPy | f64 first | f64 now | NumPy |
+|---|---|---:|---:|---:|---:|---:|---:|
+| L2 | normal | 89 | 90 | 18 | 321 | 326 | 89 |
+| L2 | zeros | 3,091 | 162 | 15 | 3,206 | 549 | 86 |
+| L2 | near 1e-160 | | | | 5,291 | 842 | 84 |
+| L2, axis 0 | normal | 278 | 288 | 140 | 256 | 259 | 277 |
+| L2, axis 0 | zeros | 3,148 | 534 | 140 | 3,127 | 500 | 276 |
+| L1 | normal | 75 | 77 | 182 | 250 | 250 | 256 |
+| Max | normal | 94 | 147 | 108 | 193 | 127 | 214 |
+| Max | zeros | 5,746 | 147 | 108 | 5,855 | 121 | 213 |
+
+  NumPy's L2 norm of a whole array is a BLAS dot product without scaling. It gives 0 for values near 1e-170.

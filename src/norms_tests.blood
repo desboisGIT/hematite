@@ -84,3 +84,40 @@ test "norms of any view equal those of its copy and the plain formula" (seed: u6
         }
     }
 }
+
+test "norms of zeros and tiny values beside larger ones in every lane" {
+    for count in [5u64, 16, 37] {
+        let a = Tensor.zeros<f64>([count, 37])?
+        for kind in [Norm.L1, .L2, .Max] {
+            for x in a.norm_axis(0, kind)?.into_vec() { assert x.to_bits() == 0 }
+            for x in a.norm_axis(1, kind)?.into_vec() { assert x.to_bits() == 0 }
+            assert a.norm(kind).to_bits() == 0
+        }
+        for (small, large) in [(1e-200f64, 2e-200f64), (5e-324, 5e-324), (1e-170, 1e170), (1.0, 1e307)] {
+            for j in 0..37i64 {
+                let b = a.clone()
+                b.set([1, j], small)?
+                b.set([3, j], -large)?
+                let exact = large * (1.0 + (small / large) * (small / large)).sqrt()
+                for v in [b.view(), b.view().slice(1, Slice { step: -1 })?] {
+                    let at = if v.strides()[1] < 0 { 36 - j } else { j }
+                    for kind in [Norm.L2, .Max] {
+                        let want = if kind == .Max { large } else { exact }
+                        let columns = v.norm_axis(0, kind)?
+                        for k in 0..37i64 {
+                            let x = columns.as_slice()[k.to_u64()]
+                            assert if k == at { (x - want).abs() <= std.num.max(1e-15 * want, 5e-324) } else { x == 0.0 }
+                        }
+                        assert (v.norm(kind) - want).abs() <= std.num.max(1e-15 * want, 5e-324)
+                        assert v.norm_axis(1, kind)?.as_slice()[3] == large
+                    }
+                }
+                b.set([2, j], std.f64.NAN)?
+                for kind in [Norm.L1, .L2, .Max] {
+                    assert b.norm(kind).is_nan() && b.norm_axis(0, kind)?.as_slice()[j.to_u64()].is_nan()
+                    assert b.norm_axis(1, kind)?.as_slice()[2].is_nan()
+                }
+            }
+        }
+    }
+}

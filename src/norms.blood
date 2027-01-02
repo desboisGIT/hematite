@@ -20,11 +20,30 @@ priv fn norm_of_sum(sum: f64, kind: Norm) -> Option<f64> {
     if sum <= std.f64.MAX && sum >= 1e-280 { .Some(sum.sqrt()) } else { .None }
 }
 
-// One value after the other, divided by the largest before squaring.
+@derive(Copy)
+priv struct ScaledSquare { by: simd<f64, 4> }
+priv impl Term for ScaledSquare {
+    @inline(always)
+    fn of(t: ScaledSquare, x: simd<f64, 4>) -> simd<f64, 4> {
+        let y = x * t.by
+        y * y
+    }
+}
+
+// For sums that norm_of_sum refused.
 priv fn careful_norm<T: Element + Copy + std.Storable>(v: View<T>, kind: Norm) -> f64 {
-    let largest = 0.0f64
-    for i in 0..v.len() { largest = largest.maximum(Element.wide<T>(flat(v, i)).abs()) }
-    if largest == 0.0 || !largest.is_finite() { return largest }
+    let size = finish(lane_sum(v, Absolute {}), .Sum, v.len())
+    if size == 0.0 { return 0.0 }
+    if size <= std.f64.MAX {
+        if kind == .L1 { return size }
+        // The largest value is between size / len and size. Times this power of two, no square overflows and not all of them underflow.
+        let power = std.num.clamp(size.log2().floor(), -1000.0, 1000.0)
+        let sum = finish(lane_sum(v, ScaledSquare { by: std.simd.f64x4.splat(std.f64.pow(2.0, -power)) }), .Sum, v.len())
+        return sum.sqrt() * std.f64.pow(2.0, power)
+    }
+    // NaN, infinities, and sums of absolute values that overflow.
+    let largest = largest_size(v)
+    if !largest.is_finite() { return largest }
     let total = initial(.Sum)
     for i in 0..v.len() {
         let x = Element.wide<T>(flat(v, i)).abs()
@@ -33,6 +52,45 @@ priv fn careful_norm<T: Element + Copy + std.Storable>(v: View<T>, kind: Norm) -
     }
     let sum = finish(total, .Sum, v.len())
     if kind == .L1 { sum } else { largest * sum.sqrt() }
+}
+
+// The largest absolute value, or NaN if there is one. Fusing x x + infinity gives infinity for every number, and NaN for NaN.
+@inline(always)
+priv fn larger_four(mut best: simd<f64, 4>, mut seen: simd<f64, 4>, x: simd<f64, 4>) {
+    seen = std.simd.f64x4.fma(x, x, seen)
+    best = std.simd.f64x4.max(std.simd.f64x4.abs(x), best)
+}
+
+priv fn largest_size<T: Element + Copy + std.Storable>(v: View<T>) -> f64 {
+    let best = [std.simd.f64x4.splat(0.0); 4]
+    let seen = [std.simd.f64x4.splat(std.f64.INFINITY); 4]
+    let last = 0.0f64
+    let dense = v.is_contiguous()
+    let width = if dense { v.len() } else { v.shape()[v.rank() - 1] }
+    for i in 0..v.len() / width {
+        let r = if dense { Row { data: v.data, base: v.layout.base, step: 1 } } else { row_in_order(v, i) }
+        let j: u64 = 0
+        if r.step == 1 {
+            let xs = r.data[r.base.to_u64()..r.base.to_u64() + width]
+            while width - j >= 16 {
+                let part = xs[j..j + 16]
+                for k in 0..4 { larger_four(mut best[k], mut seen[k], Element.four<T>(part, 4 * k)) }
+                j += 16
+            }
+        }
+        while width - j >= 4 {
+            larger_four(mut best[0], mut seen[0], four_apart(r, j))
+            j += 4
+        }
+        while j < width {
+            last = last.maximum(Element.wide<T>(scalar(r, j)).abs())
+            j += 1
+        }
+    }
+    for k in 0..4 {
+        for x in std.simd.f64x4.to_array(std.simd.f64x4.select(seen[k] == seen[k], best[k], seen[k])) { last = last.maximum(x) }
+    }
+    last
 }
 
 // For L1 and L2.
@@ -47,9 +105,7 @@ priv fn added_norm<T: Element + Copy + std.Storable>(v: View<T>, kind: Norm) -> 
 pub fn View.norm<T: Element + Copy + std.Storable>(v: View<T>, kind: Norm = .L2) -> T {
     if v.is_empty() { return Element.narrow<T>(0.0) }
     if kind != .Max { return Element.narrow<T>(added_norm(v, kind)) }
-    let low = Element.wide<T>(all_extreme(v, false))
-    let high = Element.wide<T>(all_extreme(v, true))
-    Element.narrow<T>(low.abs().maximum(high.abs()))
+    Element.narrow<T>(largest_size(v))
 }
 
 // The values of one group, as a view.
@@ -60,22 +116,46 @@ priv fn group_view<T: Element + Copy + std.Storable>(g: Groups, v: View<T>, inde
     } }
 }
 
-// The sums of 16 neighbouring columns, added row by row.
-priv fn sixteen_norms<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, kind: Norm, j: u64, mut data: Vec<T>) {
+// The sums of 16 neighbouring columns, added row by row, or the largest sizes.
+priv fn sixteen_totals<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, kind: Norm, j: u64) -> [f64; 16] {
     let s = lane_sums()
+    let seen = [std.simd.f64x4.splat(std.f64.INFINITY); 4]
     let at = v.layout.base + j.to_i64()
     for i in 0..g.size {
         let row = v.data[(at + i.to_i64() * g.stride).to_u64()..]
         let xs = row[0..16]
         for k in 0..4 {
             let x = Element.four<T>(xs, 4 * k)
-            add_four<f64>(mut s, k, if kind == .L1 { std.simd.f64x4.abs(x) } else { x * x })
+            match kind {
+                .L1 => add_four<f64>(mut s, k, std.simd.f64x4.abs(x)),
+                .L2 => add_four<f64>(mut s, k, x * x),
+                .Max => larger_four(mut s.total[k], mut seen[k], x),
+            }
         }
     }
+    let out = [0.0f64; 16]
     for k in 0..4 {
-        for sum in std.simd.f64x4.to_array(s.total[k] + s.correction[k]) {
-            data.push(Element.narrow<T>(norm_of_sum(sum, kind) ?? careful_norm(group_view(g, v, data.len()), kind)))
-        }
+        let sum = if kind == .Max { std.simd.f64x4.select(seen[k] == seen[k], s.total[k], seen[k]) } else { s.total[k] + s.correction[k] }
+        let part = std.simd.f64x4.to_array(sum)
+        for c in 0..4 { out[4 * k + c] = part[c] }
+    }
+    out
+}
+
+priv fn sixteen_norms<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, kind: Norm, mut data: Vec<T>) {
+    let j = data.len()
+    let totals = sixteen_totals(v, g, kind, j)
+    if kind == .Max {
+        for x in totals { data.push(Element.narrow<T>(x)) }
+        return
+    }
+    // Columns of zeros are common. Find them together.
+    let small = false
+    for x in totals { if x < 1e-280 { small = true } }
+    let sizes = if small && kind == .L2 { sixteen_totals(v, g, .L1, j) } else { totals }
+    for k in 0..16 {
+        let norm = if sizes[k] == 0.0 { 0.0 } else { norm_of_sum(totals[k], kind) ?? careful_norm(group_view(g, v, j + k), kind) }
+        data.push(Element.narrow<T>(norm))
     }
 }
 
@@ -83,18 +163,10 @@ priv fn sixteen_norms<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, k
 pub fn View.norm_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, kind: Norm = .L2, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
     let g = groups(v, axis, dims)?
     if g.size == 0 { return Tensor.zeros<T>(g.shape)? }
-    if kind == .Max {
-        let low = v.reduce_axis(axis, .Min, dims)?
-        let high = v.reduce_axis(axis, .Max, dims)?
-        for i in 0..high.len() {
-            high.data[i] = Element.narrow<T>(Element.wide<T>(low.data[i]).abs().maximum(Element.wide<T>(high.data[i]).abs()))
-        }
-        return high
-    }
     let data = Vec.with_capacity<T>(g.count)
     if adjacent_columns(v, g, axis) {
-        while g.count - data.len() >= 16 { sixteen_norms(v, g, kind, data.len(), mut data) }
+        while g.count - data.len() >= 16 { sixteen_norms(v, g, kind, mut data) }
     }
-    while data.len() < g.count { data.push(Element.narrow<T>(added_norm(group_view(g, v, data.len()), kind))) }
+    while data.len() < g.count { data.push(group_view(g, v, data.len()).norm(kind)) }
     Tensor { data, dims: g.shape }
 }
