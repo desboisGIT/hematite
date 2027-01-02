@@ -1,6 +1,6 @@
 namespace hematite
 
-// exp, log, sin and cos in eight f32 lanes. The scalar function of `Curve` computes the other values in f64.
+// Math in eight f32 lanes. The scalar function of `Curve` computes the other values in f64.
 
 @inline(always)
 priv fn eight(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
@@ -16,105 +16,193 @@ priv trait Single {
     fn eight(k: Self, x: simd<f32, 8>) -> Eight
 }
 
+@inline(always)
+priv fn single_scale(t: simd<f32, 8>) -> simd<f32, 8> {
+    let bits = t.to_array()
+    for i in 0..8 { bits[i] = std.f32.from_bits(bits[i].to_bits() << 23) }
+    std.simd.f32x8.from_array(bits)
+}
+
 priv impl Single for Exp {
     @inline(always)
     fn eight(k: Exp, x: simd<f32, 8>) -> Eight {
-        // The same steps as exp_core. The low 8 bits of t encode the scale.
-        let shift = eight(12583039.0)
-        let t = std.simd.f32x8.fma(x, eight(1.442695), shift)
-        let n = t - shift
-        let r = std.simd.f32x8.fma(n, eight(-0.6931472), x)
-        let lo = n * eight(1.9046542e-9)
-        let p = eight(0.00019891103)
-        p = std.simd.f32x8.fma(p, r, eight(0.0013933751))
-        p = std.simd.f32x8.fma(p, r, eight(0.0083333105))
-        p = std.simd.f32x8.fma(p, r, eight(0.041666463))
-        p = std.simd.f32x8.fma(p, r, eight(0.16666667))
-        p = std.simd.f32x8.fma(p, r, eight(0.5))
-        // Add the rounding error of 1 + r last.
-        let z = r * r
-        let one = eight(1.0)
-        let y = one + r
-        let s = std.simd.f32x8.fma(z, p, y)
-        let e = std.simd.f32x8.fma(z, p, (one - y) + r)
-        let bits = t.to_array()
-        for i in 0..8 { bits[i] = std.f32.from_bits(bits[i].to_bits() << 23) }
-        let scale = std.simd.f32x8.from_array(bits)
-        Eight { y: (y + std.simd.f32x8.fma(lo, s, e)) * scale, usual: std.simd.f32x8.abs(x) <= eight(87.0) }
+        single_exp(x, false)
     }
+}
+
+priv impl Single for Expm1 {
+    @inline(always)
+    fn eight(k: Expm1, x: simd<f32, 8>) -> Eight {
+        single_exp(x, true)
+    }
+}
+
+@inline(always)
+priv fn single_exp(x: simd<f32, 8>, adjust: bool) -> Eight {
+    // The same steps as exp_core. The low 8 bits of t encode the scale.
+    let shift = eight(12583039.0)
+    let t = std.simd.f32x8.fma(x, eight(1.442695), shift)
+    let n = t - shift
+    let r = std.simd.f32x8.fma(n, eight(-0.6931472), x)
+    let lo = n * eight(1.9046542e-9)
+    let p = eight(0.00019891103)
+    p = std.simd.f32x8.fma(p, r, eight(0.0013933751))
+    p = std.simd.f32x8.fma(p, r, eight(0.0083333105))
+    p = std.simd.f32x8.fma(p, r, eight(0.041666463))
+    p = std.simd.f32x8.fma(p, r, eight(0.16666667))
+    let z = r * r
+    let one = eight(1.0)
+    if adjust {
+        // Subtract one before scaling. Keep the bits lost in both sums.
+        let zero = eight(0.0)
+        let inverse = single_scale(shift - n)
+        let base = one - inverse
+        let lost = std.simd.f32x8.select(n < eight(-24.0), one,
+            std.simd.f32x8.select(n > eight(24.0), zero - inverse, zero))
+        let y = base + r
+        let tail = ((base - y) + r) + lost
+        let cubic = std.simd.f32x8.fma(z, r * p, tail)
+        let e = std.simd.f32x8.fma(r, r * eight(0.5), cubic)
+        let result = (y + std.simd.f32x8.fma(lo, (one + r) + e, e)) * single_scale(t)
+        let signed = std.simd.f32x8.select(x == zero, x, result)
+        return Eight { y: std.simd.f32x8.select(x < eight(-18.0), eight(-1.0), signed), usual: x <= eight(88.0) }
+    }
+    // Add the rounding error of 1 + r last.
+    p = std.simd.f32x8.fma(p, r, eight(0.5))
+    let y = one + r
+    let s = std.simd.f32x8.fma(z, p, y)
+    let e = std.simd.f32x8.fma(z, p, (one - y) + r)
+    Eight { y: (y + std.simd.f32x8.fma(lo, s, e)) * single_scale(t), usual: std.simd.f32x8.abs(x) <= eight(87.0) }
 }
 
 priv impl Single for Log {
     @inline(always)
     fn eight(k: Log, x: simd<f32, 8>) -> Eight {
-        // The same steps as log_core. m starts at 0.6875 too.
-        let m = x.to_array()
-        let n = m
-        for i in 0..8 {
-            let t = (m[i].to_bits() & 0x7fffffff) + 0x00500000
-            m[i] = std.f32.from_bits((t & 0x007fffff) + 0x3f300000)
-            n[i] = (t >> 23).to_f32()
-        }
-        let n = std.simd.f32x8.from_array(n) - eight(127.0)
-        let r = std.simd.f32x8.from_array(m) - eight(1.0)
-        let z = r * r
-        let odd = eight(-0.1213125)
-        let even = eight(0.08791727)
-        odd = std.simd.f32x8.fma(odd, z, eight(-0.12331782))
-        even = std.simd.f32x8.fma(even, z, eight(0.11404136))
-        odd = std.simd.f32x8.fma(odd, z, eight(-0.16671576))
-        even = std.simd.f32x8.fma(even, z, eight(0.14262809))
-        odd = std.simd.f32x8.fma(odd, z, eight(-0.24999961))
-        even = std.simd.f32x8.fma(even, z, eight(0.20000492))
-        even = std.simd.f32x8.fma(even, z, eight(0.3333333))
-        let q = std.simd.f32x8.fma(odd, r, even)
-        let large = n * eight(0.69314575)
-        let hi = large + r
-        let residual = std.simd.f32x8.fma(n, eight(1.4286068e-6), (large - hi) + r)
-        let y = hi + std.simd.f32x8.fma(eight(-0.5) * r, r, std.simd.f32x8.fma(z * r, q, residual))
-        Eight { y, usual: (x >= eight(1.1754944e-38)) & (x < eight(std.f32.INFINITY)) }
+        single_log(x, false)
     }
+}
+
+priv impl Single for Log1p {
+    @inline(always)
+    fn eight(k: Log1p, x: simd<f32, 8>) -> Eight {
+        single_log(x, true)
+    }
+}
+
+@inline(always)
+priv fn single_log(x: simd<f32, 8>, adjust: bool) -> Eight {
+    // The same steps as log_core. m starts at 0.6875 too.
+    let one = eight(1.0)
+    let zero = eight(0.0)
+    let u = if adjust { one + x } else { x }
+    let m = u.to_array()
+    let n = m
+    for i in 0..8 {
+        let t = (m[i].to_bits() & 0x7fffffff) + 0x00500000
+        m[i] = std.f32.from_bits((t & 0x007fffff) + 0x3f300000)
+        n[i] = (t >> 23).to_f32()
+    }
+    let n = std.simd.f32x8.from_array(n) - eight(127.0)
+    let r = std.simd.f32x8.from_array(m) - one
+    let extra = zero
+    if adjust {
+        // When the exponent is zero, use x directly. Otherwise add the part lost in 1 + x.
+        let b = u - one
+        let c = (one - (u - b)) + (x - b)
+        r = std.simd.f32x8.select(n == zero, x, r)
+        extra = std.simd.f32x8.select(n == zero, zero, c / u)
+    }
+    let z = r * r
+    let odd = eight(-0.1213125)
+    let even = eight(0.08791727)
+    odd = std.simd.f32x8.fma(odd, z, eight(-0.12331782))
+    even = std.simd.f32x8.fma(even, z, eight(0.11404136))
+    odd = std.simd.f32x8.fma(odd, z, eight(-0.16671576))
+    even = std.simd.f32x8.fma(even, z, eight(0.14262809))
+    odd = std.simd.f32x8.fma(odd, z, eight(-0.24999961))
+    even = std.simd.f32x8.fma(even, z, eight(0.20000492))
+    even = std.simd.f32x8.fma(even, z, eight(0.3333333))
+    let q = std.simd.f32x8.fma(odd, r, even)
+    let large = n * eight(0.69314575)
+    let hi = large + r
+    let residual = std.simd.f32x8.fma(n, eight(1.4286068e-6), (large - hi) + r)
+    if adjust { residual = residual + extra }
+    let y = hi + std.simd.f32x8.fma(eight(-0.5) * r, r, std.simd.f32x8.fma(z * r, q, residual))
+    if adjust {
+        return Eight { y: std.simd.f32x8.select(x == zero, x, y), usual: (x > eight(-1.0)) & (x < eight(std.f32.INFINITY)) }
+    }
+    Eight { y, usual: (x >= eight(1.1754944e-38)) & (x < eight(std.f32.INFINITY)) }
 }
 
 priv impl Single for Trig {
     @inline(always)
     fn eight(k: Trig, x: simd<f32, 8>) -> Eight {
-        // The same steps as trig_angle. The middle part of π/2 has 11 bits, so n times it is exact.
-        let size = std.simd.f32x8.abs(x)
-        let shift = eight(if k.cosine { 12582913.0f32 } else { 12582912.0 })
-        let t = std.simd.f32x8.fma(size, eight(0.63661975), shift)
-        let n = t - shift
-        let h = std.simd.f32x8.fma(n, eight(-1.5707964), size)
-        let mid = n * eight(4.3713953e-8)
-        let r = h + mid
-        let lo = std.simd.f32x8.fma(n, eight(-2.563344e-12), (h - r) + mid)
-        let z = r * r
-        let p = eight(2.7249355e-6)
-        p = std.simd.f32x8.fma(p, z, eight(-0.00019840083))
-        p = std.simd.f32x8.fma(p, z, eight(0.008333332))
-        p = std.simd.f32x8.fma(p, z, eight(-0.16666667))
-        let q = eight(2.4547471e-5)
-        q = std.simd.f32x8.fma(q, z, eight(-0.0013888301))
-        q = std.simd.f32x8.fma(q, z, eight(0.041666664))
-        let half = eight(-0.5) * r
-        let one = eight(1.0)
-        let s = r + std.simd.f32x8.fma(r * z, p, std.simd.f32x8.fma(eight(-0.5) * z, lo, lo))
-        // Add the rounding error of 1 - r²/2 last.
-        let w = std.simd.f32x8.fma(half, r, one)
-        let c = w + (std.simd.f32x8.fma(half, r, one - w) + std.simd.f32x8.fma(z * z, q, (eight(0.0) - r) * lo))
-        let a = x.to_array()
-        let b = t.to_array()
-        let u = s.to_array()
-        let v = c.to_array()
-        let odd = if k.cosine { 0u32 } else { 0x80000000 }
-        for i in 0..8 {
-            let quadrant = b[i].to_bits()
-            let mask = 0u32.wrapping_sub(quadrant & 1)
-            let bits = u[i].to_bits() ^ ((u[i].to_bits() ^ v[i].to_bits()) & mask)
-            u[i] = std.f32.from_bits(bits ^ ((quadrant & 2) << 30) ^ (a[i].to_bits() & odd))
-        }
-        Eight { y: std.simd.f32x8.from_array(u), usual: size <= eight(8192.0) }
+        single_trig(x, k.cosine, false)
     }
+}
+
+priv impl Single for Tan {
+    @inline(always)
+    fn eight(k: Tan, x: simd<f32, 8>) -> Eight {
+        single_trig(x, false, true)
+    }
+}
+
+@inline(always)
+priv fn single_trig(x: simd<f32, 8>, cosine: bool, tangent: bool) -> Eight {
+    // The same steps as trig_angle. The middle part of π/2 has 11 bits, so n times it is exact.
+    let size = std.simd.f32x8.abs(x)
+    let shift = eight(if cosine { 12582913.0f32 } else { 12582912.0 })
+    let angle = if tangent { x } else { size }
+    let t = std.simd.f32x8.fma(angle, eight(0.63661975), shift)
+    let n = t - shift
+    let h = std.simd.f32x8.fma(n, eight(-1.5707964), angle)
+    let mid = n * eight(4.3713953e-8)
+    let r = h + mid
+    let lo = std.simd.f32x8.fma(n, eight(-2.563344e-12), (h - r) + mid)
+    let z = r * r
+    let p = eight(2.7249355e-6)
+    p = std.simd.f32x8.fma(p, z, eight(-0.00019840083))
+    p = std.simd.f32x8.fma(p, z, eight(0.008333332))
+    p = std.simd.f32x8.fma(p, z, eight(-0.16666667))
+    let q = eight(2.4547471e-5)
+    q = std.simd.f32x8.fma(q, z, eight(-0.0013888301))
+    q = std.simd.f32x8.fma(q, z, eight(0.041666664))
+    let half = eight(-0.5) * r
+    let one = eight(1.0)
+    let ds = std.simd.f32x8.fma(r * z, p, std.simd.f32x8.fma(eight(-0.5) * z, lo, lo))
+    let s = r + ds
+    // Add the rounding error of 1 - r²/2 last.
+    let w = std.simd.f32x8.fma(half, r, one)
+    let dc = std.simd.f32x8.fma(half, r, one - w) + std.simd.f32x8.fma(z * z, q, (eight(0.0) - r) * lo)
+    let c = w + dc
+    if tangent {
+        // Odd quadrants use -cos/sin. Correct the quotient with both rounding errors.
+        let sl = (r - s) + ds
+        let cl = (w - c) + dc
+        let bits = t.to_array()
+        for i in 0..8 { bits[i] = std.f32.from_bits((bits[i].to_bits() & 1) << 23) }
+        let zero = eight(0.0)
+        let odd = std.simd.f32x8.from_array(bits) > zero
+        let top = std.simd.f32x8.select(odd, zero - c, s)
+        let low = std.simd.f32x8.select(odd, s, c)
+        let y = top / low
+        let rest = std.simd.f32x8.fma(y, zero - low, top) + std.simd.f32x8.select(odd, zero - cl, sl)
+        let fixed = y + std.simd.f32x8.fma(y, zero - std.simd.f32x8.select(odd, sl, cl), rest) / low
+        return Eight { y: std.simd.f32x8.select(x == zero, x, fixed), usual: size <= eight(8192.0) }
+    }
+    let a = x.to_array()
+    let b = t.to_array()
+    let u = s.to_array()
+    let v = c.to_array()
+    let odd = if cosine { 0u32 } else { 0x80000000 }
+    for i in 0..8 {
+        let quadrant = b[i].to_bits()
+        let mask = 0u32.wrapping_sub(quadrant & 1)
+        let bits = u[i].to_bits() ^ ((u[i].to_bits() ^ v[i].to_bits()) & mask)
+        u[i] = std.f32.from_bits(bits ^ ((quadrant & 2) << 30) ^ (a[i].to_bits() & odd))
+    }
+    Eight { y: std.simd.f32x8.from_array(u), usual: size <= eight(8192.0) }
 }
 
 @inline(never)

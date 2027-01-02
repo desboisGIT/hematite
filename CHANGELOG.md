@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Compute `expm1`, `log1p` and `tan` in eight f32 lanes. The last digit of f32 results can change.
+- Combine masks with `and`, `or`, `xor` and `not`. By [@danyalyrn](https://github.com/danyalyrn).
+
 ## v0.6.0 · Faster than NumPy in most of our test programs
 
 ### Before you upgrade

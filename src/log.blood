@@ -97,7 +97,7 @@ priv impl Curve for Log {
 }
 
 @derive(Copy)
-priv struct Log1p { single: bool }
+priv struct Log1p {}
 
 priv impl Curve for Log1p {
     @inline(always)
@@ -107,7 +107,7 @@ priv impl Curve for Log1p {
         let u = one + x
         let b = u - one
         let c = (one - (u - b)) + (x - b)
-        let y = if k.single { log_short(u, c / u) } else { log_core(u, c / u) }
+        let y = log_core(u, c / u)
         // The sum loses the sign of zero.
         let signed = std.simd.f64x4.select(x == wide_constant(0.0), x, y)
         Lanes { y: signed, usual: (x > wide_constant(-1.0)) & (x < wide_constant(std.f64.INFINITY)) }

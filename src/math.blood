@@ -265,12 +265,12 @@ priv fn map_math<T: Element + Copy + std.Storable>(v: View<T>, op: MathOp) -> Te
         .Sqrt => return block_math(v, .Sqrt),
         .Clip { low, high } => return block_math(v, .Clip { low, high }),
         .Exp => return curve_or_single(v, Exp {}),
-        .Expm1 => return curve(v, Expm1 { single }),
+        .Expm1 => return curve_or_single(v, Expm1 {}),
         .Log => return curve_or_single(v, Log {}),
         .Sin => return curve_or_single(v, Trig { cosine: false }),
         .Cos => return curve_or_single(v, Trig { cosine: true }),
-        .Tan => return curve(v, Tan { single }),
-        .Log1p => return curve(v, Log1p { single }),
+        .Tan => return curve_or_single(v, Tan {}),
+        .Log1p => return curve_or_single(v, Log1p {}),
         .Pow { exponent } => {
             if exponent == 2.0 { return power_special(v, false) }
             if exponent == 1.0 { return v.to_tensor() }

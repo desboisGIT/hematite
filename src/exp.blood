@@ -93,7 +93,7 @@ priv impl Curve for Exp {
 }
 
 @derive(Copy)
-priv struct Expm1 { single: bool }
+priv struct Expm1 {}
 
 priv impl Curve for Expm1 {
     @inline(always)
@@ -112,20 +112,16 @@ priv impl Curve for Expm1 {
         // Outside [-53, 53] the subtraction loses its smaller term.
         let inverse = exp_scales(shift - n)
         let base = one - inverse
-        let y = if k.single {
-            std.simd.f64x4.fma(r * r, exp_series(r), base + r)
-        } else {
-            let lost = std.simd.f64x4.select(n < wide_constant(-53.0), one,
-                std.simd.f64x4.select(n > wide_constant(53.0), zero - inverse, zero))
-            let sum = base + hi
-            // Either base is zero or its magnitude exceeds that of hi.
-            let tail = ((base - sum) + hi) + (lo + lost)
-            // Form the quadratic term from hi and lo. Rounding r before
-            // squaring it costs a bit near x = ln(2)/2.
-            let cross = std.simd.f64x4.fma(hi + lo * wide_constant(0.5), lo, tail)
-            let small = std.simd.f64x4.fma(r * r, r * exp_cubic(r), cross)
-            sum + std.simd.f64x4.fma(hi, hi * wide_constant(0.5), small)
-        } * exp_scales(t)
+        let lost = std.simd.f64x4.select(n < wide_constant(-53.0), one,
+            std.simd.f64x4.select(n > wide_constant(53.0), zero - inverse, zero))
+        let sum = base + hi
+        // Either base is zero or its magnitude exceeds that of hi.
+        let tail = ((base - sum) + hi) + (lo + lost)
+        // Form the quadratic term from hi and lo. Rounding r before
+        // squaring it costs a bit near x = ln(2)/2.
+        let cross = std.simd.f64x4.fma(hi + lo * wide_constant(0.5), lo, tail)
+        let small = std.simd.f64x4.fma(r * r, r * exp_cubic(r), cross)
+        let y = (sum + std.simd.f64x4.fma(hi, hi * wide_constant(0.5), small)) * exp_scales(t)
         let signed = std.simd.f64x4.select(x == zero, x, y)
         Lanes { y: std.simd.f64x4.select(x < wide_constant(-38.0), wide_constant(-1.0), signed),
             usual: x <= wide_constant(709.0) }
