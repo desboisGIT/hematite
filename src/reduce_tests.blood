@@ -620,3 +620,10 @@ test "the second block can need compensation after the first one succeeds" {
     let sums = a.reduce_axis(0, .Sum)?
     for j in 0..35 { assert sums.as_slice()[j] == if j == 17 { 254.0f32 } else { 256.0f32 } }
 }
+
+test "every block of 256 columns reads its own columns" {
+    let a = Tensor.zeros<f64>([257, 520])?
+    for j in 0..520i64 { a.set([0, j], j.to_f64())? }
+    let sums = a.reduce_axis(0, .Sum)?
+    for j in 0..520u64 { assert sums.as_slice()[j] == j.to_f64() }
+}

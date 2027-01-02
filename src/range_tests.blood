@@ -345,6 +345,18 @@ test "a determinant keeps small values that elimination would lose" {
             assert b.view().transpose()?.determinant()? == exact[i]
         }
     }
+    // The lost value changes no pivot until it is multiplied by a large one.
+    let (h, l) = (two(600.0), two(-599.0))
+    let c = Tensor.from_vec<f64>([3, 3], [h, h, 0.0, l, 0.0, 1.0, 0.0, 1.0, -h])?
+    for n in [3u64, 15, 16, 40] {
+        let b = Tensor.eye<f64>(n)?
+        b.assign([Slice { stop: .Some(3) }, Slice { stop: .Some(3) }], c.view())?
+        assert b.view().determinant()? == h
+        assert b.view().transpose()?.determinant()? == h
+    }
+    // Nothing underflows here, but a rounding error of the last row wipes out the second one.
+    let uneven = Tensor.from_vec<f64>([3, 3], [0.625, 0.0, 0.0, two(-441.0), two(-441.0), 0.0, 0.75, two(443.0) * 0.9, -0.98])?
+    assert (uneven.view().determinant()? / (-0.6125 * two(-441.0)) - 1.0).abs() < 1.0e-14
     // A singular matrix with such values is still singular.
     for n in [2u64, 16] {
         let c = Tensor.zeros<f64>([n, n])?

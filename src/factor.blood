@@ -971,11 +971,16 @@ priv fn keep_result(mut out: Vec<f64>, move part: Vec<f64>, count: u64) {
     out.append_copy(part)
 }
 
-// Whether a product that rounded to zero could have changed a pivot. Each one is below 2^-1074 times the largest value, and there are n at most.
-priv fn pivots_underflow(lu: [f64], n: u64) -> bool {
-    let limit = top_size(lu) * 2.2250738585072014e-308 * n.to_f64()
-    for i in 0..n { if lu[i * n + i].abs() <= limit { return true } }
-    false
+// Whether the rows or columns of a matrix differ so much in size that f64 elimination can lose the determinant: products round to zero, or a
+// rounding error of a large row wipes out a small one. Solving for one right side with uneven values shows how large the inverse is. Kernel
+// matrices can have tiny values too, but their answers stay far below the limit.
+@overflow(wrap)
+priv fn loses_determinant(lu: [f64], n: u64) -> bool {
+    let x = Vec.from_fn(n, |i| 1.0 + (i.to_f64() * 0.6180339887498949) % 1.0)
+    solve_column(mut x, lu, n, true, true)
+    solve_column(mut x, lu, n, false, false)
+    // Infinite or NaN for a zero pivot.
+    !(all_finite(x) && top_size(x) * (top_size(lu) * 1.0e-100) < 1.0)
 }
 
 // Zero exactly when `solve` calls the matrix singular, unless the result underflows.
@@ -993,7 +998,7 @@ priv fn factor_determinant(move a: Vec<f64>, n: u64) -> f64 {
         a = lu
         swaps = own
     }
-    if !risky || (all_finite(a) && !(uneven && pivots_underflow(a, n))) { return pivot_product(a, n, swaps) }
+    if !risky || (all_finite(a) && !(uneven && loses_determinant(a, n))) { return pivot_product(a, n, swaps) }
     let u = wides(kept)
     let order = Vec.filled(n, 0u64)
     eliminate_wide(mut u, n, mut order).narrow()

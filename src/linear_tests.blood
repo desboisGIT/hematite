@@ -298,6 +298,10 @@ test "solve_triangular gives no infinity for an overflow on the way" {
     // Enough columns for the other way through the code.
     let many = a.view().solve_triangular(b.view().slice(1, Slice { stop: .Some(1) })?.broadcast_to([2, 6])?)?
     for c in 0..6 { assert many.as_slice()[c] == two_to(700.0) && many.as_slice()[6 + c] == -two_to(400.0) }
+    // Only the second column overflows on the way.
+    let late = Tensor.from_vec<f64>([2, 2], [1.0, 0.0, two_to(700.0), two_to(700.0)])?
+    let sides = Tensor.from_vec<f64>([2, 2], [1.0, two_to(700.0), 0.0, 0.0])?
+    assert late.view().solve_triangular(sides.view())?.as_slice() == [1.0, two_to(700.0), -1.0, -two_to(700.0)]
     // The inverse of this pivot is infinite, the answer is not.
     let tiny = Tensor.from_vec<f64>([1, 1], [two_to(-1060.0)])?
     assert tiny.view().solve_triangular(tiny.view())?.as_slice() == [1.0]

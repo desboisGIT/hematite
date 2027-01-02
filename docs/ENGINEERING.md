@@ -4175,3 +4175,22 @@ The version we kept, on a rented, shared and busy AMD EPYC 9575F. One fixed core
 | nan mean f64 1797x10 | 11.9 | 6.8 | 51.1 |
 | max f32 1024x1024 | 107.6 | 101.5 | 79.3 |
 | max f64 1024x1024 | 205.3 | 233.7 | 132.3 |
+
+## 2027-01-02 · Determinants of matrices with very uneven sizes, again
+
+A second independent review, of d2bf7f3 to 1efcb99, found a case that the check on the pivots misses. With H = 2^600 and s = 2^-599, the determinant of
+[[H, H, 0], [s, 0, 1], [0, 1, -H]] is H, and we returned -H. The quotient s / H rounds to zero. All pivots stay large, but the lost value
+is multiplied by H in the next step.
+
+- **The check now.** When sizes differ by more than 1e100, solve for one right side with the factors. If the largest answer times the largest factor exceeds 1e100,
+  eliminate again with wide numbers. This shows the size of the inverse, and so how much a lost value can matter. It also finds matrices where nothing underflows but a
+  rounding error of a large row wipes out a small one.
+- **Accuracy.** We compared 10,747 random matrices of 2 to 5 rows, with zeros and sizes of 2^z, 1 and 2^(1-z) for z from 400 to 999, with exact fractions. The wide elimination
+  gave 10,464 determinants to nine digits. The old check missed 48 of those and the new one none. For the others, f64 rounding itself is too coarse.
+- **What did not work.** A strict bound on the inverse, from the sizes of the factors, grows with the number of rows. With a limit of 1e100 it sent ordinary kernel matrices of 128 rows to
+  the wide elimination, which took 18 to 40 times as long. With a limit near 1e300 it caught what underflow loses, but left 7 of 7,143 cases wrong.
+- **Cost.** Apple M4, best of two alternating runs of five samples. Matrices without very small values keep their time. Kernel matrices with values down to 1e-300 take up to 1.4 times as long at 8
+  rows, 1.07 times at 128 and the same at 1024.
+- **Triangular systems** can lose such values as well, as `solve` does. The API page says so now.
+- **Tests that could not fail.** The review changed 24 lines of the code since d2bf7f3, and the tests noticed 22. Two new tests cover the right side of a later column in `solve_triangular` and the second
+  block of 256 columns in a sum. In the comparison of old and new results, every bit of `linspace`, `exp`, `log`, `log1p`, `pow`, `tan`, and of the column sums was the same.
