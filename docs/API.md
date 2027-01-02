@@ -128,6 +128,7 @@ metadata and copies no element data. Prepare views once for repeated work.
 | `v.select(axis, index)?` | Fix a coordinate and drop its axis. |
 | `v.permute(order)?` | Output axis i is input axis order[i]. Include every axis exactly once. |
 | `v.transpose()?` | Swap the last two axes. Requires rank at least two. |
+| `v.diagonal()?` | The main diagonal of the last two axes, as the new last axis. Its stride is the sum of theirs, or 0 for at most one value. Requires rank at least two. |
 | `v.broadcast_to(shape)?` | Expand singleton and missing leading axes using zero strides. |
 | `v.reshape(shape)?` | View the same contiguous interval with a new shape of equal volume. |
 | `t.reshape(shape)?` | Change an owner's shape in place, preserving order and contents. |
@@ -1187,6 +1188,7 @@ These need no BLAS provider and fail only with `hematite.Error`.
 |---|---|
 | `a.solve(b)?` | x with a x = b, for a square matrix. `b` is a vector or a matrix of columns, and the result has its shape. Both can be [stacks](#stacks-of-matrices). |
 | `a.least_squares(b, tolerance)?` | `x` minimizing the error of a x = b, with the `rank` and `singular_values` of `a`. When many answers fit, `x` is the shortest. |
+| `a.trace()?` | The sum of the main diagonal of one matrix, added as in `sum`. An empty matrix gives 0. Any rank other than two returns `Rank`. |
 | `a.inverse()?`, `a.determinant()?` | For square matrices. Prefer `solve` to multiplying by an inverse. A determinant overflows or underflows only when the result itself is out of range. |
 | `a.qr()?` | `q` with orthonormal columns and upper triangular `r`. |
 | `a.svd()?` | `u`, `values` from largest to smallest, and `vt`, so that a = u · diag(values) · vt. |

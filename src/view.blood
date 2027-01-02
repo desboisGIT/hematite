@@ -54,6 +54,28 @@ pub fn View.select<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, inde
     View { data: v.data, layout }
 }
 
+/// The main diagonal of the last two axes, as the new last axis. Batch axes stay, and nothing is copied.
+pub fn View.diagonal<T: Element + Copy + std.Storable>(v: View<T>) -> View<T> fails { Error } {
+    let rank = v.rank()
+    if rank < 2 { fail .Rank { expected: 2, actual: rank } }
+    let (row, column) = (rank - 2, rank - 1)
+    let size = std.num.min(v.shape()[row], v.shape()[column])
+    let count = if v.is_empty() { 0 } else { v.len() / (v.shape()[row] * v.shape()[column]) * size }
+    let layout = Layout {
+        dims: Axes.without(v.layout.dims, column, 0u64), steps: Axes.without(v.layout.steps, column, 0i64),
+        base: if count == 0 { 0 } else { v.layout.base }, count,
+    }
+    Axes.set(mut layout.dims, row, size)
+    Axes.set(mut layout.steps, row, if size <= 1 { 0 } else { v.strides()[row] + v.strides()[column] })
+    View { data: v.data, layout }
+}
+
+/// Sum of the main diagonal of a matrix, added as in `sum`. An empty diagonal gives +0.
+pub fn View.trace<T: Element + Copy + std.Storable>(v: View<T>) -> T fails { Error } {
+    if v.rank() != 2 { fail .Rank { expected: 2, actual: v.rank() } }
+    v.diagonal()?.sum()
+}
+
 /// Swap the final two axes, leaving any batch axes intact.
 pub fn View.transpose<T: Element + Copy + std.Storable>(v: View<T>) -> View<T> fails { Error } {
     let rank = v.rank()

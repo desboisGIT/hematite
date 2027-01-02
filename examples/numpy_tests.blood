@@ -1025,6 +1025,21 @@ test "numpy dot" {
     }
 }
 
+test "numpy diag" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.diagonal()?
+    assert got.shape() == [2]
+    close(got.to_tensor().as_slice(), [4.0, 3.0])
+}
+
+test "numpy np.trace(a)" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.trace()?
+    assert (got - 7.0).abs() < 1.0e-11
+}
+
 test "numpy linalg.inv" {
     let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
     let a = t.view()

@@ -96,6 +96,7 @@ def references():
         np.linalg.inv(a),
         np.linalg.solve(a, x),
         np.linalg.pinv(a),
+        np.diag(a),
         np.outer(x, y),
         np.linalg.matrix_rank(a),
         np.linalg.svd(a, compute_uv=False),
@@ -139,6 +140,7 @@ def operators():
         "np.fft.fft(a + 1j * b).imag": np.fft.fft(a + 1j * b).imag,
         "np.fft.rfftfreq(8, 0.5)": np.fft.rfftfreq(8, 0.5),
         "a + b": a + b,
+        "np.trace(a)": np.trace(a),
         "np.isin(x, y)": np.isin(x, y),
         "np.intersect1d(x, y)": np.intersect1d(x, y),
         "np.union1d(x, y)": np.union1d(x, y),
@@ -186,7 +188,7 @@ BINDINGS = {
     "values": "[-2.0f64, 1.0f64]",
     "rng": "std.rand.seeded(7)",
 }
-VIEWS = {"asarray", "atleast_1d", "atleast_2d", "squeeze", "reshape", "ravel", "transpose", "b.T", "a[1]", "a[:, 1]", "x[::-1]", "grid[1:-1, 2:]"}
+VIEWS = {"asarray", "diag", "atleast_1d", "atleast_2d", "squeeze", "reshape", "ravel", "transpose", "b.T", "a[1]", "a[:, 1]", "x[::-1]", "grid[1:-1, 2:]"}
 
 
 def number(value):
