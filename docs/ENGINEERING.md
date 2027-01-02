@@ -4045,8 +4045,7 @@ The M4 loop checked and stored each lane separately. Copying four
 results to one slice gave a single pair of vector stores. It brought
 the minimum from 1.690 to 1.564 ms on its own. Put the exponent bits
 in the fraction of 2^52 and subtract 2^52 + 1023. This was about even
-on M4. It should help AVX2, which lacks packed u64 to f64 conversion.
-We did not time x86.
+on M4. AVX2 lacks packed u64 to f64 conversion, so x86-64 gains more.
 
 Same setup as linspace above, job 12, before and after both changes.
 The five minima were 1.742, 1.720, 1.719, 1.715 and 1.713 ms before,
@@ -4061,3 +4060,15 @@ Correcting the division and using 2 atanh(s) took 1.528 ms and gave
 0.52896193 ulp but changed fixed log and random results. We dropped
 both. Keeping the lane mask until the end and growing the output
 without a zero fill gave no clear gain over the slice copy.
+
+On a rented and shared AMD EPYC 9575F, one fixed core, median µs of 36 samples in four alternating passes at 1024 squared
+([raw samples](../benchmarks/results/amd-epyc-9575f-linspace-log.json)). The store also made f64 `exp` and `log1p` faster, since they share the loop.
+f32 `exp`, `log` and `log1p` kept their time.
+
+| Function | 7590c29 | New | NumPy 2.6.0 | New / NumPy |
+|---|---:|---:|---:|---:|
+| linspace f32 | 835.4 | 220.9 | 453.4 | 0.49 |
+| linspace f64 | 835.6 | 209.9 | 346.7 | 0.61 |
+| log f64 | 1,311.4 | 1,062.7 | 537.0 | 1.98 |
+| exp f64 | 803.0 | 651.0 | 562.6 | 1.16 |
+| log1p f64 | 1,530.0 | 1,218.1 | 609.9 | 2.00 |
