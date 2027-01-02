@@ -1,7 +1,7 @@
 namespace hematite
 
 @derive(Copy)
-priv enum Side { Left, Right }
+priv enum MatrixSide { Left, Right }
 
 // The two innermost axes after vector promotion. No batch data is expanded.
 @derive(Copy)
@@ -24,7 +24,7 @@ priv struct Product {
     right: Matrix
 }
 
-priv fn matrix<T: Element + Copy + std.Storable>(v: View<T>, side: Side) -> Matrix {
+priv fn matrix<T: Element + Copy + std.Storable>(v: View<T>, side: MatrixSide) -> Matrix {
     let last = v.rank() - 1
     let vector = last == 0
     let horizontal = vector && side is .Left

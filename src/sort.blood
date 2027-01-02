@@ -54,3 +54,27 @@ pub fn View.argsort<T: Element + Copy + std.Storable>(v: View<T>, axis: i64 = -1
     }
     Indices { dims: v.shape().to_vec(), data }
 }
+
+/// The place that `searchsorted` gives a value among equal ones: before them or after them.
+@derive(Copy, std.Eq)
+pub enum Side { Left, Right }
+
+/// The position where each of `values` belongs in `sorted`, one axis that must be in rising order with NaN last, as from `sort`. This is not checked.
+/// `Left` gives the first position that keeps the order, and `Right` the last. The result has the shape of `values`.
+pub fn View.searchsorted<T: Element + Copy + std.Storable>(sorted: View<T>, values: View<T>, side: Side = .Left) -> Indices fails { Error } {
+    if sorted.rank() != 1 { fail .Rank { expected: 1, actual: sorted.rank() } }
+    let s = Series { base: sorted.layout.base, stride: sorted.strides()[0], size: sorted.len(), logical: false }
+    let data = Vec.with_capacity<u64>(values.len())
+    for i in 0..values.len() {
+        let key = double_key(Element.wide<T>(flat(values, i)))
+        let low: u64 = 0
+        let high = s.size
+        while low < high {
+            let middle = low + (high - low) / 2
+            let k = double_key(sample(sorted, s, middle))
+            if k < key || (side == .Right && k == key) { low = middle + 1 } else { high = middle }
+        }
+        data.push(low)
+    }
+    Indices { dims: values.shape().to_vec(), data }
+}

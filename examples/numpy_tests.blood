@@ -727,6 +727,12 @@ test "numpy sort" {
     close(got.as_slice(), [-2.0, 1.0])
 }
 
+test "numpy bincount" {
+    let got = hematite.bincount([1, 1, 2])?
+    assert got.shape() == [3]
+    assert got.as_slice() == [0, 2, 1]
+}
+
 test "numpy isfinite" {
     let special = hematite.Tensor.from_vec<f64>([3], [std.f64.NAN, std.f64.INFINITY, 1.0])?
     let z = special.view()
@@ -740,6 +746,15 @@ test "numpy argmax" {
     let a = t.view()
     let got = a.argmax()?
     assert got == 0
+}
+
+test "numpy searchsorted" {
+    let q = hematite.Tensor.from_vec<f64>([2], [2.0, 5.0])?
+    let scalar = hematite.Tensor.scalar<f64>(3.0)
+    let y = q.view()
+    let s = scalar.view()
+    let got = y.searchsorted(s)?.get([])?
+    assert got == 1
 }
 
 test "numpy allclose" {

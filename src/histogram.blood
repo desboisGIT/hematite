@@ -128,3 +128,15 @@ priv fn add_counts<T: Element + Copy + std.Storable>(mut counts: [u64], xs: [T],
         }
     }
 }
+
+/// Count how often each label occurs: one count for each label from 0 to the largest, or for each of exactly `classes` labels.
+/// A negative label fails with `Index`, and so does a label of `classes` or more.
+pub fn bincount(labels: [i64], classes: Option<u64> = .None) -> Indices fails { Error } {
+    let size: u64 = 0
+    for label in labels { if label >= 0 && label.to_u64() >= size { size = label.to_u64() + 1 } }
+    if classes is .Some(n) { size = n }
+    for label in labels { if label < 0 || label.to_u64() >= size { fail .Index { axis: 0, index: label, size } } }
+    let counts: Vec<u64> = Vec.filled(volume([size])?, 0)
+    for label in labels { counts[label.to_u64()] += 1 }
+    Indices { dims: [size], data: counts }
+}
