@@ -345,7 +345,23 @@ Build a mask from your own booleans with
 | `m.any()`, `m.all()`, `m.count_true()`, `m.len()` | Summaries over all entries, and their number. For an empty mask `any` is false and `all` is true. |
 | `m.any_axis(axis, dims)?`, `m.all_axis(axis, dims)?` | A mask with one entry per group. Pass `.Keep` to retain the axis. For an empty group `any_axis` is false and `all_axis` is true. |
 | `m.count_true_axis(axis, dims)?` | The number of true entries in each group, as `Indices`. |
+| `m.flatnonzero()` | The row-major positions of the true entries, in rising order, as `Indices` with one axis. |
+| `m.nonzero()` | The same entries as positions along each axis: a list with one `Indices` for each axis. |
 | `m.shape()`, `m.get(indices)?`, `m.as_slice()` | Read the shape, one entry or all entries in row-major order. |
+
+`flatnonzero` and `nonzero` say where the values are that `select_where` copies, in the same order, like the NumPy functions of these names:
+
+```blood
+let x = hematite.Tensor.from_vec<f64>([2, 3], [5.0, 0.0, 7.0, 0.0, 0.0, 9.0])?
+let m = x.compare(.Gt, hematite.Tensor.scalar<f64>(0.0).view())?
+let flat = m.flatnonzero()   // 0, 2, 5
+let along = m.nonzero()      // rows 0, 0, 1 and columns 0, 2, 2
+let rows = x.take(0, along[0].to_i64())?
+```
+
+- The order is that of the array you compared, so a transposed or reversed view gives positions in that view.
+- `take` reads `i64`, which `to_i64()` gives.
+- A mask without a true entry, or without entries, gives positions of length 0. A mask without axes gives an empty list from `nonzero`, where NumPy gives an error.
 
 ## Selecting and writing
 

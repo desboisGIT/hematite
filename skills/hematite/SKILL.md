@@ -174,6 +174,7 @@ If you already have a view, pass it as is. Use `let rng = std.rand.seeded(7)` fo
 | Find or replace bad values | `x.is_finite().all()`, `x.is_finite().where(x.view(), y.view())?` |
 | Rows by position or by mask | `x.take(0, [2, 0])?`, `x.keep(0, mask)?` |
 | Matching values as one list | `x.select_where(mask)?` |
+| Where a mask is true | `mask.flatnonzero()`, or one list for each axis with `mask.nonzero()`. For `take`, add `.to_i64()` |
 | Mask or index size | `m.len()`, `indices.len()` |
 | Reduce a mask by column | `m.any_axis(0)?`, `m.all_axis(0)?`, `m.count_true_axis(0)?` |
 | Distinct values and counts | `x.unique()`, `x.unique_counts()` with `.values` and `.counts` |

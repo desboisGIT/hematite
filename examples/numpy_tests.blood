@@ -750,12 +750,27 @@ test "numpy bincount" {
     assert got.as_slice() == [0, 2, 1]
 }
 
+test "numpy flatnonzero" {
+    let n = hematite.Mask.from_vec([2, 2], [true, false, true, true])?
+    let got = n.flatnonzero()
+    assert got.shape() == [3]
+    assert got.as_slice() == [0, 2, 3]
+}
+
 test "numpy isfinite" {
     let special = hematite.Tensor.from_vec<f64>([3], [std.f64.NAN, std.f64.INFINITY, 1.0])?
     let z = special.view()
     let got = z.is_finite()
     assert got.shape() == [3]
     assert got.as_slice() == [false, false, true]
+}
+
+test "numpy nonzero" {
+    let n = hematite.Mask.from_vec([2, 2], [true, false, true, true])?
+    let got = n.nonzero()
+    assert got.len() == 2
+    assert got[0].as_slice() == [0, 1, 1]
+    assert got[1].as_slice() == [0, 0, 1]
 }
 
 test "numpy argmax" {

@@ -181,3 +181,10 @@ def scientific_cases(seed, rounds):
         for fixed in (False, True):
             want = np.bincount(labels, minlength=classes if fixed else 0)
             yield case("bincount", operand(labels.astype(float)), want, keep=fixed, check="uint", params=[classes])
+
+    # Positions of the values above zero, flat and along each axis, for every layout, empty arrays and arrays without axes included.
+    for _ in range(rounds):
+        a = view([choose(6) for _ in range(choose(4))])
+        yield case("flatnonzero", a, np.flatnonzero(a[1] > 0), check="uint")
+        for axis in range(a[1].ndim):
+            yield case("nonzero", a, np.nonzero(a[1] > 0)[axis], axis=axis, check="uint")

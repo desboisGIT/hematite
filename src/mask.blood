@@ -58,6 +58,103 @@ priv fn count_bools(xs: [bool]) -> u64 {
 }
 
 @inline(always)
+priv fn any_of(xs: [bool]) -> bool {
+    let some: u8 = 0
+    for x in xs { some |= if x { 1 } else { 0 } }
+    some != 0
+}
+
+priv fn true_positions(m: Mask) -> Vec<u64> {
+    let count = m.count_true()
+    let data = Vec.with_capacity<u64>(count)
+    let block: [u64; 64] = [0; 64]
+    let i: u64 = 0
+    while data.len() < count && m.data.len() - i >= 64 {
+        if any_of(m.data[i..i + 64]) {
+            let some: u64 = 0
+            for k in 0..4u64 {
+                let from = i + 16 * k
+                let flags = m.data[from..from + 16]
+                if !any_of(flags) { continue }
+                // Write every position and step on only after a true one. Random flags then cost no branch.
+                for j in 0..16u64 {
+                    block[some & 63] = from + j
+                    some += if flags[j] { 1 } else { 0 }
+                }
+            }
+            data.items.copy_from_slice(data.len(), block, 0, some)
+        }
+        i += 64
+    }
+    while data.len() < count {
+        if m.data[i] { data.push(i) }
+        i += 1
+    }
+    data
+}
+
+/// Row-major positions of the true entries, in rising order and with one axis.
+pub fn Mask.flatnonzero(m: Mask) -> Indices {
+    let data = true_positions(m)
+    let count = data.len()
+    Indices { data, dims: [count] }
+}
+
+/// The first place after `from` whose position is `limit` or more. Steps that double make a long run cheap.
+priv fn run_end(at: [u64], from: u64, limit: u64) -> u64 {
+    let stop = from + 1
+    let step: u64 = 1
+    while at.len() - stop >= step && at[stop + step - 1] < limit {
+        stop += step
+        step *= 2
+    }
+    while step > 1 {
+        step /= 2
+        if at.len() - stop >= step && at[stop + step - 1] < limit { stop += step }
+    }
+    stop
+}
+
+priv fn subtract(mut xs: [u64], first: u64) {
+    for i in 0..xs.len() { xs[i] -= first }
+}
+
+/// Where the true entries are along each axis, from the first. Every axis has one list, and all follow the row-major order.
+pub fn Mask.nonzero(m: Mask) -> Vec<Indices> {
+    let flat = true_positions(m)
+    let count = flat.len()
+    let out = Vec.with_capacity<Indices>(m.dims.len())
+    if m.dims.is_empty() { return out }
+    let inner = m.len()
+    for axis in 0..m.dims.len() - 1 {
+        // An axis of size zero leaves no entry to place.
+        inner /= std.num.max(m.dims[axis], 1)
+        let data = Vec.with_capacity<u64>(count)
+        // Divide once for each run of positions that share the coordinate.
+        while data.len() < count {
+            let group = flat[data.len()] / inner
+            let stop = run_end(flat.view_of(), data.len(), (group + 1) * inner)
+            let block: [u64; 64] = [group % m.dims[axis]; 64]
+            while data.len() < stop {
+                data.items.copy_from_slice(data.len(), block, 0, std.num.min(stop - data.len(), 64))
+            }
+        }
+        out.push(Indices { data, dims: [count] })
+    }
+    // The last axis needs the positions no more, so they become its coordinates in place.
+    let size = m.dims[m.dims.len() - 1]
+    let i: u64 = 0
+    while i < count {
+        let first = flat[i] / size * size
+        let stop = run_end(flat.view_of(), i, first + size)
+        subtract(mut flat[i..stop], first)
+        i = stop
+    }
+    out.push(Indices { data: flat, dims: [count] })
+    out
+}
+
+@inline(always)
 priv fn in_class<T: Element + Copy + std.Storable>(x: T, finite: bool) -> bool {
     let wide = Element.wide<T>(x)
     // The compiler drops the widening from these two comparisons.
