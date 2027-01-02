@@ -3,7 +3,7 @@
 /// algebra, safetensors files and matrix multiplication through `blas`. No FFI, no capabilities.
 Package {
     name: "hematite"
-    version: "0.6.0"
+    version: "0.6.1"
     src: "src"
     caps: []
     deps: [

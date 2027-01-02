@@ -4,7 +4,7 @@ This guide uses Blood 0.0.28 or newer. In a new project:
 
 ```sh
 blood new demo && cd demo
-blood pkg add github:desboisGIT/hematite@v0.6.0
+blood pkg add github:desboisGIT/hematite@v0.6.1
 blood pkg add blas
 ```
 
