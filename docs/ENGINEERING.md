@@ -4113,3 +4113,15 @@ With the same inputs and four alternating pairs as pow above, the
 minimum fell from 2.601 to 2.287 ms. Job 11 matched all 200,000 old
 results bit for bit. The largest error in make check-curves stayed
 at 0.691268 ulp.
+
+Both changes on a rented and shared AMD EPYC 4565P, one fixed core, median µs of 36 samples in four alternating passes at 1024 squared
+([raw samples](../benchmarks/results/amd-epyc-4565p-pow-tan.json)). f64 powers hardly gain there: their time is in the long logarithm.
+All f32 inputs to the powers 0.7 and -1.3 gave the same largest errors before and after, and 200,000 f64 results of `pow` and of `tan` the same bits.
+
+| Function | c604faa | New | NumPy 2.6.0 | New / NumPy |
+|---|---:|---:|---:|---:|
+| pow 3 f32 | 2,035.8 | 1,455.0 | 811.2 | 1.79 |
+| pow 0.7 f32 | 2,035.0 | 1,443.4 | 815.9 | 1.77 |
+| pow 3 f64 | 4,031.4 | 4,015.3 | 1,261.1 | 3.18 |
+| pow 0.7 f64 | 4,049.6 | 3,983.8 | 1,255.7 | 3.17 |
+| tan f64 | 2,048.2 | 1,808.8 | 747.2 | 2.42 |
