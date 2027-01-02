@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-- Compute `expm1`, `log1p` and `tan` in eight f32 lanes. The last digit of f32 results can change.
-- Combine masks with `and`, `or`, `xor` and `not`. By [@danyalyrn](https://github.com/danyalyrn).
+- f32 `expm1`, `log1p` and `tan` are 1.4 to 2.0 times as fast as before on an Apple M4, and 1.7 to 2.7 times on an AMD EPYC server. The last digit of f32 results can change.
+- Combine masks with `and`, `or`, `xor` and `not`, slice several axes in one call with `slices`, borrow a `diagonal` and add it up with `trace`.
+  By [@danyalyrn](https://github.com/danyalyrn).
+- Read the values that `argmax_axis` and `argsort` point at with `take_along`, count labels with `bincount` and find places in a sorted vector with `searchsorted`.
+  By [@Nitjsefnie](https://github.com/Nitjsefnie).
 
 ## v0.6.0 · Faster than NumPy in most of our test programs
 

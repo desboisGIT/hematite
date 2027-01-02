@@ -3944,7 +3944,7 @@ Apple M4, Blood 0.0.30 release, one thread. Median ns per allocating
 call on n × n arrays. Use the inputs of `benchmarks/functions.blood`
 (0.01 to 12.40). Each binary ran four times, reversing order each pair.
 Each run had four warm-ups and three samples of 20,000, 128 or 4 calls
-at the three sizes. The machine was shared. No x86 measurements.
+at the three sizes. The machine was shared.
 
 | Function | n | f32 e5a787a | f32 new | f64 e5a787a | f64 new |
 |---|---:|---:|---:|---:|---:|
@@ -3957,6 +3957,19 @@ at the three sizes. The machine was shared. No x86 measurements.
 | tan | 8 | 114 | 84 | 208.5 | 204.5 |
 | tan | 128 | 23027.5 | 16944 | 46523 | 46244.5 |
 | tan | 1024 | 1451666.5 | 1049406 | 2982239 | 2949489 |
+
+The same f32 functions on a rented AMD EPYC 4564P, one fixed core, in median µs of 36 samples in four alternating passes
+([raw samples](../benchmarks/results/amd-epyc-4564p-f32-math.json)). NumPy uses AVX-512 there and Blood builds for AVX2. The f64 functions kept their time.
+All 2³² f32 inputs gave the same largest errors at the same inputs as on the M4.
+
+| Function | n | e5a787a | New | NumPy 2.6.0 | New / NumPy |
+|---|---:|---:|---:|---:|---:|
+| expm1 | 128 | 20.8 | 7.1 | 4.4 | 1.62 |
+| expm1 | 1024 | 1,474.8 | 553.8 | 281.7 | 1.97 |
+| log1p | 128 | 20.0 | 8.0 | 5.4 | 1.48 |
+| log1p | 1024 | 1,417.3 | 581.3 | 326.7 | 1.78 |
+| tan | 128 | 19.8 | 11.8 | 4.9 | 2.42 |
+| tan | 1024 | 1,425.1 | 838.2 | 294.8 | 2.84 |
 
 ## 2027-01-02 · Values at the positions of argmax and argsort
 
