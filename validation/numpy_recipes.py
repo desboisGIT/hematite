@@ -163,6 +163,7 @@ def operators():
         "a[1]": a[1],
         "a[:, 1]": a[:, 1],
         "x[::-1]": x[::-1],
+        "grid[1:-1, 2:]": np.arange(12.).reshape(3, 4)[1:-1, 2:],
         "a[[1, 0]]": a[[1, 0]],
         "a[m]": a[m],
     }
@@ -181,10 +182,11 @@ BINDINGS = {
     "m": "hematite.Mask.from_vec([2], [true, false])?",
     "gaps": "hematite.Tensor.from_vec<f64>([3], [2.0, std.f64.NAN, 5.0])?", "w": "gaps.view()",
     "n": "hematite.Mask.from_vec([2, 2], [true, false, true, true])?",
+    "grid": "hematite.Tensor.iota<f64>([3, 4])?",
     "values": "[-2.0f64, 1.0f64]",
     "rng": "std.rand.seeded(7)",
 }
-VIEWS = {"asarray", "atleast_1d", "atleast_2d", "squeeze", "reshape", "ravel", "transpose", "b.T", "a[1]", "a[:, 1]", "x[::-1]"}
+VIEWS = {"asarray", "atleast_1d", "atleast_2d", "squeeze", "reshape", "ravel", "transpose", "b.T", "a[1]", "a[:, 1]", "x[::-1]", "grid[1:-1, 2:]"}
 
 
 def number(value):

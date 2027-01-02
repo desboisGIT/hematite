@@ -28,6 +28,29 @@ test "half-open bounds distinguish an omitted stop from explicit minus one" {
     assert (try v.select(std.i64.MIN, 0)) is .Err(.Axis)
 }
 
+test "several axes are sliced in one call" {
+    let a = Tensor.iota<f64>([4, 5])?
+    let v = a.view().slices([Slice { start: .Some(1), stop: .Some(-1) }, Slice { start: .Some(2) }])?
+    assert v.shape().to_vec() == [2, 3]
+    assert v.strides().to_vec() == [5, 1]
+    assert v.to_tensor().into_vec() == [7.0, 8.0, 9.0, 12.0, 13.0, 14.0]
+    let turned = a.view().transpose()?.slices([Slice { step: -2 }, Slice { start: .Some(1), step: 2 }])?
+    assert turned.shape().to_vec() == [3, 2]
+    assert turned.strides().to_vec() == [-2, 10]
+    assert turned.to_tensor().into_vec() == [9.0, 19.0, 7.0, 17.0, 5.0, 15.0]
+    assert a.slices([Slice { stop: .Some(1) }])?.to_tensor().into_vec() == [0.0, 1.0, 2.0, 3.0, 4.0]
+    assert a.slices([])?.as_slice() == .Some(a.as_slice())
+    let empty = a.slices([Slice {}, Slice { start: .Some(9) }])?
+    assert empty.shape().to_vec() == [4, 0] && empty.is_empty()
+}
+
+test "slices of several axes refuse a step of zero and too many slices" {
+    let a = Tensor.iota<f64>([2, 3])?
+    assert (try a.slices([Slice {}, Slice { step: 0 }])) is .Err(.ZeroStep)
+    assert (try a.slices([Slice {}, Slice {}, Slice {}])) is .Err(.Rank { expected: 2, actual: 3 })
+    assert (try Tensor.scalar<f64>(1.0).slices([Slice {}])) is .Err(.Rank { expected: 0, actual: 1 })
+}
+
 test "empty views and nonzero offsets support dense reshaping" {
     let a = Tensor.iota<f64>([3, 4])?
     let v = a.view().select(0, 1)?.reshape([2, 2])?
@@ -162,6 +185,20 @@ priv fn check_copies<T: Element + Copy + std.Storable>(mut t: std.Tape) fails { 
         assert b.shape() == v.shape() && b.len() == v.len()
         for i in 0..v.len() { assert same_value<T>(b.as_slice()[i], flat(v, i)) }
     }
+}
+
+test "several slices equal one slice after another" (seed: u64, mut t: std.Tape) {
+    let a = Tensor.iota<f64>(random_shape(mut t))?
+    let v = random_view(a, mut t)?
+    let parts: Vec<Slice> = []
+    let expected = View { data: v.data, layout: v.layout.clone() }
+    for i in 0..t.pick(v.rank() + 1) {
+        parts.push(Slice { start: .Some(t.pick(9).to_i64() - 4), step: [1i64, 2, -1, -3][t.pick(4)] })
+        expected = expected.slice(i.to_i64(), parts[i])?
+    }
+    let got = v.slices(parts)?
+    assert got.shape() == expected.shape() && got.strides() == expected.strides()
+    assert got.to_tensor().into_vec() == expected.to_tensor().into_vec()
 }
 
 test "copies keep every bit of any f64 view" (seed: u64, mut t: std.Tape) { check_copies<f64>(mut t)? }

@@ -293,6 +293,9 @@ pub fn Tensor.sinh<T: Element + Copy + std.Storable>(v: Tensor<T>) -> Tensor<T> 
 /// Like `View.slice`. Clips bounds, supports negative steps and never copies element data.
 pub fn Tensor.slice<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64, s: Slice) -> View<T> fails { Error } { v.view().slice(axis, s)? }
 
+/// Like `View.slices`. Slice several axes in one call, with one Slice per axis from the first.
+pub fn Tensor.slices<T: Element + Copy + std.Storable>(v: Tensor<T>, slices: [Slice]) -> View<T> fails { Error } { v.view().slices(slices)? }
+
 /// Like `View.solve`. Solve a x = b for a square matrix or a stack of them.
 pub fn Tensor.solve<T: Element + Copy + std.Storable>(a: Tensor<T>, b: View<T>) -> Tensor<T> fails { Error } { a.view().solve(b)? }
 

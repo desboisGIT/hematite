@@ -126,7 +126,8 @@ test "views of every rank refuse the same mistakes" {
 priv fn views_without_heap(t: Tensor<f64>) -> u64 fails { Error } {
     let v = t.view().slice(1, Slice { step: -1 })?.transpose()?.permute([3, 0, 2, 1])?.select(0, 1)?
     let w = v.expand_dims(0)?.squeeze()
-    w.broadcast_to([2, 2, 5, 3])?.len() + t.view().reshape([10, 12])?.len()
+    let part = t.slices([Slice { stop: .Some(1) }, Slice { step: -2 }, Slice { start: .Some(1) }])?
+    w.broadcast_to([2, 2, 5, 3])?.len() + part.len() + t.view().reshape([10, 12])?.len()
 }
 
 test "views of up to four axes allocate nothing" {
