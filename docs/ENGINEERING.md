@@ -4013,3 +4013,15 @@ its transpose -1, the exact one. Dividing 2^-52 by the pivot gives 2^-1075, whic
 - **Not changed.** `solve` and `inverse` can lose such a value as well. Their answers then fit a matrix that differs from the given one by less than rounding does.
 - **Tests that could not fail.** The review changed the code in 54 ways, and the tests noticed 51. Three new tests cover `.Le` with one value on the left, a row
   variance next to a rounding step, and the last bit of `expm1(-37.25)`. Each fails with its fault put back.
+
+## 2027-01-02 · Triangular systems
+
+- **`solve_triangular` runs on the steps of `solve`** in [factor.blood](../src/factor.blood), without the elimination. `linalg.solve_triangle` of blood-numerics
+  multiplies by the inverse of each pivot, which is infinite for a pivot below about 5.6e-309 even when the answer is an ordinary number.
+- **Overflow on the way.** A column that is not finite is solved once more with the numbers of `solve_wide`. There is no pivot to choose, so one pass is enough.
+  The matrix is not scaled first, as `solve` does it, because this pass already covers every overflow.
+- **The other triangle** is copied with the matrix and then never read, so it may hold NaN.
+- **One matrix only.** A stack gives `.Rank`, so stacks can be added without changing a result.
+- **Checks.** Residuals for sizes 1 to 200 in f32 and f64, with NaN in the other triangle, for well conditioned triangles and for random ones, and NumPy's
+  `linalg.solve` on the same triangle.
+- No timings were taken.

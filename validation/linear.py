@@ -27,6 +27,18 @@ def probe(a, b):
     return out
 
 
+def probe_many(kind, systems):
+    files = [npy(x) for pair in systems for x in pair]
+    raw = subprocess.run(["build/linear"], check=True, capture_output=True,
+                         input=kind.to_bytes(8, "little") + b"".join(len(x).to_bytes(8, "little") + x for x in files)).stdout
+    out, at = [], 0
+    while at < len(raw):
+        size = int.from_bytes(raw[at:at + 8], "little")
+        out.append(np.load(io.BytesIO(raw[at + 8:at + 8 + size])))
+        at += 8 + size
+    return out
+
+
 def matrix(rng, m, n, condition):
     k = min(m, n)
     u = np.linalg.qr(rng.standard_normal((m, k)))[0]
@@ -208,14 +220,7 @@ def check_mixed(rng, record):
         # Sides up to 2^1024, and some with very small values beside large ones.
         power = rng.choice([1024, 0, -900]) if rng.random() < 0.7 else rng.integers(-1060, 1025, (n, 2))
         systems.append((mixed_matrix(rng, n), np.ldexp(rng.uniform(0.5, 1, (n, 2)) * rng.choice([-1, 1], (n, 2)), power)))
-    files = [npy(x) for pair in systems for x in pair]
-    raw = subprocess.run(["build/linear"], check=True, capture_output=True,
-                         input=bytes(8) + b"".join(len(x).to_bytes(8, "little") + x for x in files)).stdout
-    out, at = [], 0
-    while at < len(raw):
-        size = int.from_bytes(raw[at:at + 8], "little")
-        out.append(np.load(io.BytesIO(raw[at + 8:at + 8 + size])))
-        at += 8 + size
+    out = probe_many(0, systems)
     assert len(out) == 4 * len(systems)
     near = Fraction(EPS)
     for (a, b), solved, inverse, least, det in zip(systems, out[::4], out[1::4], out[2::4], out[3::4]):
@@ -283,6 +288,31 @@ def check_mixed(rng, record):
     return cases
 
 
+def check_triangles(rng, record):
+    """Triangles with NaN in the other half. Random ones have condition numbers that grow fast with their size, so only their residual is checked."""
+    systems = []
+    for n in range(1, 201):
+        for well in (True, False) if n <= 60 else (True,):
+            a = np.tril(rng.standard_normal((n, n)))
+            if well:
+                a = a / n + np.diag(np.copysign(1, np.diag(a)))
+            a[np.triu_indices(n, 1)] = np.nan
+            columns = int(rng.integers(0, 10))
+            systems.append((well, a, rng.standard_normal((n, columns) if columns else n)))
+    out = probe_many(1, [(a, b) for _, a, b in systems])
+    assert len(out) == 4 * len(systems)
+    for i, (well, a, b) in enumerate(systems):
+        for k, (half, kind) in enumerate(((a, np.float64), (a, np.float32), (a.T, np.float64), (a.T, np.float32))):
+            x, t, side = out[4 * i + k], np.nan_to_num(half).astype(kind).astype(float), b.astype(kind).astype(float)
+            name = f"triangles: f{8 * kind().itemsize} "
+            assert x.shape == b.shape and np.isfinite(x).all(), (name, a.shape)
+            unit = len(a) * np.finfo(kind).eps / EPS
+            record(name + "residual", t @ x - side, unit * np.abs(t).sum(1).max() * np.abs(x).max())
+            if well:
+                record(name + "vs NumPy", x - np.linalg.solve(t, side), unit * np.linalg.cond(t) * np.abs(x).max())
+    return len(out)
+
+
 def check_factors(a, q, r, u, s, vt, record, scale):
     eye = np.eye(min(a.shape[-2:]))
     assert (q.shape, r.shape) == tuple(x.shape for x in np.linalg.qr(a))
@@ -337,9 +367,10 @@ def main():
     stacks = check_stacks(rng, record)
     scales = check_scales(rng, record)
     mixed = check_mixed(rng, record)
+    triangles = check_triangles(rng, record)
     for name, value in worst.items():
         print(f"  {name}: {value:.2g}")
-    print(f"linear algebra: {cases} matrices, {stacks} stacks, {scales} answers at other scales and {mixed} of mixed sizes, worst error {max(worst.values()):.2g} units, limit 10")
+    print(f"linear algebra: {cases} matrices, {stacks} stacks, {scales} answers at other scales, {mixed} of mixed sizes and {triangles} of triangles, worst error {max(worst.values()):.2g} units, limit 10")
     assert max(worst.values()) <= 10
 
 

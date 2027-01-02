@@ -1,6 +1,7 @@
 // Linear algebra probe. Reads two NPY files, the first preceded by its length as
 // eight little-endian bytes. Writes each result the same way. When one of them has more than two axes,
 // they are stacks, and square matrices must be positive definite. A length of zero is followed by many pairs, each file with its length.
+// So is a length of one, for triangular systems.
 namespace validation.linear
 
 fn put(mut out: Vec<u8>, x: hematite.Tensor<f64>) fails { hematite.Error } {
@@ -59,6 +60,24 @@ fn mixed(input: [u8], mut out: Vec<u8>) fails { hematite.Error } {
     }
 }
 
+// Many lower triangles, in f64 and f32, and then the same ones as upper triangles in transposed views.
+fn triangles(input: [u8], mut out: Vec<u8>) fails { hematite.Error } {
+    let at: u64 = 0
+    while at < input.len() {
+        let middle = at + 8 + std.bytes.load_u64_le(input, at)
+        let end = middle + 8 + std.bytes.load_u64_le(input, middle)
+        let a = hematite.Tensor.from_npy<f64>(input[at + 8..middle])?
+        let b = hematite.Tensor.from_npy<f64>(input[middle + 8..end])?
+        let c = a.view().convert<f64, f32>()
+        let d = b.view().convert<f64, f32>()
+        put(mut out, a.view().solve_triangular(b.view())?)?
+        put(mut out, c.view().solve_triangular(d.view())?.view().convert<f32, f64>())?
+        put(mut out, a.view().transpose()?.solve_triangular(b.view(), .Upper)?)?
+        put(mut out, c.view().transpose()?.solve_triangular(d.view(), .Upper)?.view().convert<f32, f64>())?
+        at = end
+    }
+}
+
 pub fn main() fails { std.sys.IoError, hematite.Error } {
     provide { std.sys.Host } {
         let input = std.sys.Stdio.read_all_bytes(64 * 1024 * 1024)?
@@ -67,6 +86,12 @@ pub fn main() fails { std.sys.IoError, hematite.Error } {
         if std.bytes.load_u64_le(bytes, 0) == 0 {
             let all: Vec<u8> = []
             mixed(bytes[8..], mut all)?
+            std.sys.Stdio.write_out(all)?
+            return
+        }
+        if std.bytes.load_u64_le(bytes, 0) == 1 {
+            let all: Vec<u8> = []
+            triangles(bytes[8..], mut all)?
             std.sys.Stdio.write_out(all)?
             return
         }

@@ -178,6 +178,34 @@ priv fn finish_overflow<T: Element + Copy + std.Storable>(a: View<T>, n: u64, si
     }
 }
 
+/// Which triangle of its matrix `solve_triangular` reads.
+@derive(Copy, std.Eq)
+pub enum Triangle { Lower, Upper }
+
+/// Solve a x = b for a lower or upper triangular matrix, such as a factor from `cholesky`. Never reads the other triangle of `a`.
+/// `b` is a vector or a matrix of columns. Fails with `Singular` when a value on the diagonal is zero.
+pub fn View.solve_triangular<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>, half: Triangle = .Lower) -> Tensor<T> fails { Error } {
+    only_matrix(a)?
+    let n = a.shape()[0]
+    if a.shape()[1] != n { fail .NotSquare { rows: n, columns: a.shape()[1] } }
+    let lower = half == .Lower
+    let t = widened(a)
+    for i in 0..n {
+        let (from, to) = if lower { (0u64, i + 1) } else { (i, n) }
+        if !all_finite(t[i * n + from..i * n + to]) { fail .NotFinite }
+    }
+    if b.rank() > 2 { fail .Rank { expected: 2, actual: b.rank() } }
+    let _ = right_side(b, n)?
+    for i in 0..n { if t[i * n + i] == 0.0 { fail .Singular } }
+    let x = widened(b)
+    if !x.is_empty() {
+        let columns = x.len() / n
+        solve_half(t, n, mut x, columns, lower)
+        if !all_finite(x) { finish_half(t, n, widened(b), mut x, columns, lower) }
+    }
+    rounded(b.shape(), x)?
+}
+
 // For the graph, whose gradient rule knows one system only.
 priv fn solve_one<T: Element + Copy + std.Storable>(a: View<T>, b: View<T>) -> Tensor<T> fails { Error } {
     if b.rank() > 2 || a.rank() > 2 {
