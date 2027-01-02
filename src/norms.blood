@@ -1,0 +1,100 @@
+namespace hematite
+
+/// `L1` is the sum of the absolute values, `L2` the square root of the sum of squares, and `Max` the largest absolute value.
+@derive(Copy, std.Eq)
+pub enum Norm { L1, L2, Max }
+
+@derive(Copy)
+priv struct Absolute {}
+priv impl Term for Absolute {
+    @inline(always)
+    fn of(t: Absolute, x: simd<f64, 4>) -> simd<f64, 4> { std.simd.f64x4.abs(x) }
+}
+
+// The norm for a sum of absolute values or squares, or None if careful_norm has to look: NaN, infinities, and squares that
+// overflow or underflow.
+@inline(always)
+priv fn norm_of_sum(sum: f64, kind: Norm) -> Option<f64> {
+    // These comparisons are false for NaN.
+    if kind == .L1 { return if sum <= std.f64.MAX { .Some(sum) } else { .None } }
+    if sum <= std.f64.MAX && sum >= 1e-280 { .Some(sum.sqrt()) } else { .None }
+}
+
+// One value after the other, divided by the largest before squaring.
+priv fn careful_norm<T: Element + Copy + std.Storable>(v: View<T>, kind: Norm) -> f64 {
+    let largest = 0.0f64
+    for i in 0..v.len() { largest = largest.maximum(Element.wide<T>(flat(v, i)).abs()) }
+    if largest == 0.0 || !largest.is_finite() { return largest }
+    let total = initial(.Sum)
+    for i in 0..v.len() {
+        let x = Element.wide<T>(flat(v, i)).abs()
+        let z = x / largest
+        accumulate(mut total, .Sum, if kind == .L1 { x } else { z * z })
+    }
+    let sum = finish(total, .Sum, v.len())
+    if kind == .L1 { sum } else { largest * sum.sqrt() }
+}
+
+// For L1 and L2.
+priv fn added_norm<T: Element + Copy + std.Storable>(v: View<T>, kind: Norm) -> f64 {
+    let zero = std.simd.f64x4.splat(0.0)
+    let sum = if kind == .L1 { lane_sum(v, Absolute {}) } else { lane_sum(v, Squared { high: zero, low: zero }) }
+    norm_of_sum(finish(sum, .Sum, v.len()), kind) ?? careful_norm(v, kind)
+}
+
+/// The size of all values together, whatever the shape. For a matrix, `.L2` is the Frobenius norm. Empty arrays return 0.
+/// `.L2` does not overflow or underflow when the result fits, up to rounding beside the largest number. NaN gives NaN, and otherwise an infinity gives +infinity.
+pub fn View.norm<T: Element + Copy + std.Storable>(v: View<T>, kind: Norm = .L2) -> T {
+    if v.is_empty() { return Element.narrow<T>(0.0) }
+    if kind != .Max { return Element.narrow<T>(added_norm(v, kind)) }
+    let low = Element.wide<T>(all_extreme(v, false))
+    let high = Element.wide<T>(all_extreme(v, true))
+    Element.narrow<T>(low.abs().maximum(high.abs()))
+}
+
+// The values of one group, as a view.
+priv fn group_view<T: Element + Copy + std.Storable>(g: Groups, v: View<T>, index: u64) -> View<T> {
+    let step = if g.size <= 1 { 0 } else { g.stride }
+    View { data: v.data, layout: Layout {
+        dims: Axes.filled(1, g.size), steps: Axes.filled(1, step), base: group_at(g, v, index).base, count: g.size,
+    } }
+}
+
+// The sums of 16 neighbouring columns, added row by row.
+priv fn sixteen_norms<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, kind: Norm, j: u64, mut data: Vec<T>) {
+    let s = lane_sums()
+    let at = v.layout.base + j.to_i64()
+    for i in 0..g.size {
+        let row = v.data[(at + i.to_i64() * g.stride).to_u64()..]
+        let xs = row[0..16]
+        for k in 0..4 {
+            let x = Element.four<T>(xs, 4 * k)
+            add_four<f64>(mut s, k, if kind == .L1 { std.simd.f64x4.abs(x) } else { x * x })
+        }
+    }
+    for k in 0..4 {
+        for sum in std.simd.f64x4.to_array(s.total[k] + s.correction[k]) {
+            data.push(Element.narrow<T>(norm_of_sum(sum, kind) ?? careful_norm(group_view(g, v, data.len()), kind)))
+        }
+    }
+}
+
+/// The `norm` of each group along a signed axis. Empty groups give 0.
+pub fn View.norm_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64, kind: Norm = .L2, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } {
+    let g = groups(v, axis, dims)?
+    if g.size == 0 { return Tensor.zeros<T>(g.shape)? }
+    if kind == .Max {
+        let low = v.reduce_axis(axis, .Min, dims)?
+        let high = v.reduce_axis(axis, .Max, dims)?
+        for i in 0..high.len() {
+            high.data[i] = Element.narrow<T>(Element.wide<T>(low.data[i]).abs().maximum(Element.wide<T>(high.data[i]).abs()))
+        }
+        return high
+    }
+    let data = Vec.with_capacity<T>(g.count)
+    if adjacent_columns(v, g, axis) {
+        while g.count - data.len() >= 16 { sixteen_norms(v, g, kind, data.len(), mut data) }
+    }
+    while data.len() < g.count { data.push(Element.narrow<T>(added_norm(group_view(g, v, data.len()), kind))) }
+    Tensor { data, dims: g.shape }
+}

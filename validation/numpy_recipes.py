@@ -104,6 +104,7 @@ def references():
         np.linalg.svd(a, compute_uv=False),
         np.linalg.cholesky(a),
         np.linalg.det(a),
+        np.linalg.norm(x),
         np.allclose(a, b),
     ]
 
@@ -143,6 +144,7 @@ def operators():
         "np.fft.rfftfreq(8, 0.5)": np.fft.rfftfreq(8, 0.5),
         "a + b": a + b,
         "np.trace(a)": np.trace(a),
+        "np.linalg.norm(a, 1, axis=0)": np.linalg.norm(a, 1, axis=0),
         "np.isin(x, y)": np.isin(x, y),
         "np.intersect1d(x, y)": np.intersect1d(x, y),
         "np.union1d(x, y)": np.union1d(x, y),

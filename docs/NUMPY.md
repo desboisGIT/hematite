@@ -220,7 +220,8 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | 88 | `np.linalg.svd(a, compute_uv=False)` | `a.svd()?.values` | Also computes thin factors. Singular values descend. Takes stacks. |
 | 95 | `np.linalg.cholesky(a)` | `a.cholesky()?` | Lower factor only. Ignores the upper triangle. Takes stacks. |
 | 98 | `np.linalg.det(a)` | `a.determinant()?` | One square matrix. No batch axes. |
-| 100 | `np.linalg.norm(x)` | [#7](https://github.com/desboisGIT/hematite/issues/7) | For this vector, use `x.pow(2.0).sum().sqrt()`. Squaring large values can overflow. |
+| 100 | `np.linalg.norm(x)` | `x.norm()` | Takes `.L1`, `.L2` or `.Max`. A matrix counts as one list of numbers, so there are no spectral norms. |
+| – | `np.linalg.norm(a, 1, axis=0)` | `a.norm_axis(0, .L1)?` | One axis. |
 
 ## Where the ranks come from
 

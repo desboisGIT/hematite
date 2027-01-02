@@ -381,6 +381,22 @@ With fewer than 64 values they add in order with compensation.
   the last digit of an f32.
   For such data, use `v.convert<f32, f64>().sum()`, which is compensated.
 
+### Norms
+
+| Operation | Result |
+|---|---|
+| `v.norm(kind)` | One number for all values, whatever the shape. |
+| `v.norm_axis(axis, kind, dims)?` | The norm of each group along one axis, as with `reduce_axis`. |
+
+`kind` is `.L2` unless given: the square root of the sum of squares, for a matrix the Frobenius norm. `.L1` is the sum of the absolute values, and
+`.Max` the largest absolute value.
+
+- **No early overflow.** `.L2` adds plain squares first. If they overflow or are too small, it divides by the largest value and starts again. So values
+  near 1e300 or 1e-300 give the right result if it fits. Only a result within rounding of the largest f64 can still become infinite.
+- **Special values.** NaN gives NaN, also beside an infinity. Otherwise an infinity gives +infinity.
+- **Empty groups** give 0, as in NumPy 2.6.
+- **Same bits for every layout** in `norm`, as for `sum`. The last bit of `norm_axis` can differ between layouts.
+
 ### Without NaN
 
 Put `nan_` before the name to leave NaN out. The arguments stay the same.
