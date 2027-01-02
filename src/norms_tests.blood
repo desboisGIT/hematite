@@ -1,0 +1,86 @@
+namespace hematite
+
+priv fn near_to(x: f64, y: f64) -> bool { (x - y).abs() <= 1e-12 * y.abs() }
+
+test "norms of a vector and of every axis of a matrix" {
+    let v = Tensor.from_vec<f64>([3], [-3.0, 0.0, 4.0])?
+    assert v.norm() == 5.0 && v.norm(.L1) == 7.0 && v.norm(.Max) == 4.0
+    let m = Tensor.from_vec<f64>([2, 3], [3.0, -1.0, 0.0, -4.0, 1.0, -0.0])?
+    assert m.norm(.L1) == 9.0 && m.norm(.Max) == 4.0 && near_to(m.norm(), 27.0f64.sqrt())
+    let columns = m.norm_axis(0)?
+    assert columns.shape().to_vec() == [3]
+    assert columns.as_slice()[0] == 5.0 && near_to(columns.as_slice()[1], 2.0f64.sqrt()) && columns.as_slice()[2] == 0.0
+    assert m.norm_axis(-1, .L1)?.into_vec() == [4.0, 5.0]
+    let kept = m.norm_axis(1, .Max, .Keep)?
+    assert kept.shape().to_vec() == [2, 1] && kept.into_vec() == [3.0, 4.0]
+    assert (try m.norm_axis(2)) is .Err(.Axis)
+}
+
+test "L2 norms near the ends of f64 neither overflow nor underflow" {
+    for unit in [1e300f64, 1e-300, 1e-320, 1.0] {
+        let few = Tensor.from_vec<f64>([2], [3.0 * unit, -4.0 * unit])?
+        // Numbers near 1e-320 have about three digits.
+        let tolerance = if unit == 1e-320 { 1e-3 } else { 1e-12 }
+        assert (few.norm() / unit / 5.0 - 1.0).abs() <= tolerance
+        let wide = few.view().expand_dims(1)?.broadcast_to([2, 20])?.to_tensor()
+        for x in wide.norm_axis(0)?.into_vec() { assert x.to_bits() == few.norm().to_bits() }
+        assert near_to(wide.norm(.Max), 4.0 * unit)
+    }
+    // The plain sum of these squares is 0.
+    assert near_to(Tensor.full<f64>([100], 1e-200)?.norm(), 1e-199)
+    let m = std.f64.MAX
+    assert Tensor.from_vec<f64>([1], [-m])?.norm() == m
+    assert Tensor.full<f64>([2], m)?.norm() == std.f64.INFINITY
+    assert Tensor.full<f64>([2], m)?.norm(.L1) == std.f64.INFINITY
+    let single = Tensor.from_vec<f32>([2], [3.0e30, 4.0e30])?
+    assert single.norm() == 5.0e30
+}
+
+test "norms with NaN, infinities, zeros and nothing" {
+    let inf = std.f64.INFINITY
+    for kind in [Norm.L1, .L2, .Max] {
+        for count in [2u64, 100] {
+            let a = Tensor.full<f64>([count, 20], 1.0)?
+            a.set([1, 0], std.f64.NAN)?
+            a.set([0, 0], -inf)?
+            a.set([1, 1], -inf)?
+            a.set([0, 1], inf)?
+            let columns = a.norm_axis(0, kind)?
+            assert columns.as_slice()[0].is_nan() && columns.as_slice()[1] == inf && columns.as_slice()[2].is_finite()
+            assert a.norm(kind).is_nan()
+            assert a.view().slice(1, Slice { start: .Some(1) })?.norm(kind) == inf
+        }
+        let zeros = Tensor.full<f64>([3], -0.0)?
+        assert zeros.norm(kind).to_bits() == 0
+        let none = Tensor.zeros<f64>([0, 3])?
+        assert none.norm(kind).to_bits() == 0
+        assert none.norm_axis(0, kind)?.into_vec() == [0.0, 0.0, 0.0]
+        assert none.norm_axis(1, kind)?.shape().to_vec() == [0]
+        assert none.norm_axis(0, kind, .Keep)?.shape().to_vec() == [1, 3]
+        assert Tensor.scalar<f64>(-2.0).norm(kind) == 2.0
+    }
+}
+
+test "norms of any view equal those of its copy and the plain formula" (seed: u64, mut t: std.Tape) {
+    let a = Tensor.iota<f64>(random_shape(mut t))?
+    for i in 0..a.len() { a.data[i] = (a.data[i] * 37.0 % 101.0 - 50.0) * 0.1 }
+    let v = random_view(a, mut t)?
+    for kind in [Norm.L1, .L2, .Max] {
+        assert v.norm(kind).to_bits() == v.to_tensor().norm(kind).to_bits()
+        let plain = 0.0f64
+        for i in 0..v.len() {
+            let x = flat(v, i).abs()
+            plain = match kind { .L1 => plain + x, .L2 => plain + x * x, .Max => plain.maximum(x) }
+        }
+        assert (v.norm(kind) - (if kind == .L2 { plain.sqrt() } else { plain })).abs() <= 1e-10
+        for axis in 0..v.rank() {
+            let norms = v.norm_axis(axis.to_i64(), kind)?
+            let g = groups(v, axis.to_i64(), .Drop)?
+            assert norms.len() == g.count
+            for j in 0..g.count {
+                let one = if g.size == 0 { 0.0 } else { group_view(g, v, j).norm(kind) }
+                assert (norms.data[j] - one).abs() <= 1e-10
+            }
+        }
+    }
+}

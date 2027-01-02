@@ -227,6 +227,12 @@ pub fn Tensor.nan_variance<T: Element + Copy + std.Storable>(v: Tensor<T>, ddof:
 /// Like `View.nan_variance_axis`. Like variance_axis, but leaves NaN out.
 pub fn Tensor.nan_variance_axis<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64, ddof: u64 = 0, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } { v.view().nan_variance_axis(axis, ddof, dims)? }
 
+/// Like `View.norm`. The size of all values together, whatever the shape.
+pub fn Tensor.norm<T: Element + Copy + std.Storable>(v: Tensor<T>, kind: Norm = .L2) -> T { v.view().norm(kind) }
+
+/// Like `View.norm_axis`. The `norm` of each group along a signed axis.
+pub fn Tensor.norm_axis<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64, kind: Norm = .L2, dims: Dimensions = .Drop) -> Tensor<T> fails { Error } { v.view().norm_axis(axis, kind, dims)? }
+
 /// Like `View.ones_like`. New tensor of ones with the shape of this view.
 pub fn Tensor.ones_like<T: Element + Copy + std.Storable>(v: Tensor<T>) -> Tensor<T> { v.view().ones_like() }
 

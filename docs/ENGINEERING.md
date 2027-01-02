@@ -4194,3 +4194,13 @@ is multiplied by H in the next step.
 - **Triangular systems** can lose such values as well, as `solve` does. The API page says so now.
 - **Tests that could not fail.** The review changed 24 lines of the code since d2bf7f3, and the tests noticed 22. Two new tests cover the right side of a later column in `solve_triangular` and the second
   block of 256 columns in a sum. In the comparison of old and new results, every bit of `linspace`, `exp`, `log`, `log1p`, `pow`, `tan`, and of the column sums was the same.
+
+## 2027-01-02 · Vector norms (#7)
+
+- L2 takes the square root of the plain sum of squares from the lanes of `sum`. It is used only from 1e-280 up to the largest f64. Squares lose
+  digits below about 1e-308, and the gap leaves room for many such values beside larger ones.
+- Otherwise a second pass divides by the largest absolute value before squaring. f32 squares are added in f64 and never overflow there.
+- The result is that value times a square root, so it can round to infinity when the exact norm is within rounding of the largest f64:
+  `[1.776817545726079e308, 2.7316664571475983e307]` gives infinity, and `math.hypot` the largest f64. This is accepted.
+- Empty groups give 0 for all three norms, as in NumPy 2.6.0.
+- Not measured: speed, because the change was written without a native toolchain.

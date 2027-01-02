@@ -1130,3 +1130,18 @@ test "numpy linalg.det" {
     let got = a.determinant()?
     assert (got - 11.0).abs() < 1.0e-11
 }
+
+test "numpy linalg.norm" {
+    let p = hematite.Tensor.from_vec<f64>([2], [-2.0, 1.0])?
+    let x = p.view()
+    let got = x.norm()
+    assert (got - 2.2360679775).abs() < 1.0e-11
+}
+
+test "numpy np.linalg.norm(a, 1, axis=0)" {
+    let t = hematite.Tensor.from_vec<f64>([2, 2], [4.0, 1.0, 1.0, 3.0])?
+    let a = t.view()
+    let got = a.norm_axis(0, .L1)?
+    assert got.shape() == [2]
+    close(got.as_slice(), [5.0, 4.0])
+}
