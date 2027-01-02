@@ -101,6 +101,9 @@ pub fn Tensor.cumsum<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64 =
 /// Like `View.determinant`. Overflows or underflows only when the result itself is out of range, which happens easily for large matrices.
 pub fn Tensor.determinant<T: Element + Copy + std.Storable>(a: Tensor<T>) -> T fails { Error } { a.view().determinant()? }
 
+/// Like `View.diagonal`. The main diagonal of the last two axes, as the new last axis.
+pub fn Tensor.diagonal<T: Element + Copy + std.Storable>(v: Tensor<T>) -> View<T> fails { Error } { v.view().diagonal()? }
+
 /// Like `View.diff`. Adjacent forward differences on a signed axis.
 pub fn Tensor.diff<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64 = -1) -> Tensor<T> fails { Error } { v.view().diff(axis)? }
 
@@ -343,6 +346,9 @@ pub fn Tensor.to_tensor<T: Element + Copy + std.Storable>(v: Tensor<T>) -> Tenso
 
 /// Like `View.to_text`. Write a vector or a matrix as text, like `np.savetxt`: one line for each row, and one value on each line for a vector.
 pub fn Tensor.to_text<T: Element + Copy + std.Storable>(v: Tensor<T>, separator: u8 = ',') -> str fails { Error } { v.view().to_text(separator)? }
+
+/// Like `View.trace`. Sum of the main diagonal of a matrix, added as in `sum`.
+pub fn Tensor.trace<T: Element + Copy + std.Storable>(v: Tensor<T>) -> T fails { Error } { v.view().trace()? }
 
 /// Like `View.transpose`. Swap the final two axes, leaving any batch axes intact.
 pub fn Tensor.transpose<T: Element + Copy + std.Storable>(v: Tensor<T>) -> View<T> fails { Error } { v.view().transpose()? }

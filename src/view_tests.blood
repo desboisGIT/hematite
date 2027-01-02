@@ -51,6 +51,39 @@ test "slices of several axes refuse a step of zero and too many slices" {
     assert (try Tensor.scalar<f64>(1.0).slices([Slice {}])) is .Err(.Rank { expected: 0, actual: 1 })
 }
 
+test "a diagonal is borrowed from the last two axes" {
+    let a = Tensor.iota<f64>([3, 4])?
+    let wide = a.view().diagonal()?
+    assert wide.shape().to_vec() == [3] && wide.strides().to_vec() == [5]
+    assert wide.to_tensor().into_vec() == [0.0, 5.0, 10.0] && a.trace()? == 15.0
+    let tall = a.view().transpose()?
+    assert tall.diagonal()?.strides().to_vec() == [5] && tall.trace()? == 15.0
+    let square = a.view().slice(1, Slice { stop: .Some(3) })?
+    assert square.diagonal()?.to_tensor().into_vec() == [0.0, 5.0, 10.0]
+    let reversed = a.view().slice(1, Slice { step: -1 })?
+    assert reversed.diagonal()?.strides().to_vec() == [3]
+    assert reversed.diagonal()?.to_tensor().into_vec() == [3.0, 6.0, 9.0] && reversed.trace()? == 18.0
+    let batch = Tensor.iota<f64>([2, 3, 2])?
+    assert batch.diagonal()?.shape().to_vec() == [2, 2]
+    assert batch.diagonal()?.to_tensor().into_vec() == [0.0, 3.0, 6.0, 9.0]
+}
+
+test "diagonals of empty and single values, and the wrong rank" {
+    for shape in [[0u64, 3].to_vec(), [3, 0], [0, 0]] {
+        let none = Tensor.zeros<f64>(shape)?
+        assert none.diagonal()?.shape().to_vec() == [0] && none.trace()? == 0.0
+    }
+    assert Tensor.zeros<f64>([0, 2, 3])?.diagonal()?.shape().to_vec() == [0, 2]
+    assert Tensor.zeros<f64>([2, 0, 3])?.diagonal()?.shape().to_vec() == [2, 0]
+    let row = Tensor.iota<f64>([1, 4])?
+    assert row.view().slice(1, Slice { step: -1 })?.diagonal()?.to_tensor().into_vec() == [3.0]
+    assert row.diagonal()?.strides().to_vec() == [0]
+    assert (try Tensor.scalar<f64>(1.0).diagonal()) is .Err(.Rank { expected: 2, actual: 0 })
+    assert (try Tensor.iota<f64>([3])?.diagonal()) is .Err(.Rank { expected: 2, actual: 1 })
+    assert (try Tensor.iota<f64>([3])?.trace()) is .Err(.Rank { expected: 2, actual: 1 })
+    assert (try Tensor.iota<f64>([2, 2, 2])?.trace()) is .Err(.Rank { expected: 2, actual: 3 })
+}
+
 test "empty views and nonzero offsets support dense reshaping" {
     let a = Tensor.iota<f64>([3, 4])?
     let v = a.view().select(0, 1)?.reshape([2, 2])?
@@ -199,6 +232,29 @@ test "several slices equal one slice after another" (seed: u64, mut t: std.Tape)
     let got = v.slices(parts)?
     assert got.shape() == expected.shape() && got.strides() == expected.strides()
     assert got.to_tensor().into_vec() == expected.to_tensor().into_vec()
+}
+
+test "the diagonal of any view holds the values at equal positions" (seed: u64, mut t: std.Tape) {
+    let a = Tensor.iota<f64>(random_shape(mut t))?
+    let v = random_view(a, mut t)?
+    if v.rank() < 2 { return }
+    let d = v.diagonal()?
+    let last = v.rank() - 1
+    assert d.rank() == last && d.shape()[0..last - 1] == v.shape()[0..last - 1]
+    assert d.shape()[last - 1] == std.num.min(v.shape()[last - 1], v.shape()[last])
+    let expected: Vec<f64> = []
+    for i in 0..d.len() {
+        let at: Vec<i64> = Vec.filled(last, 0)
+        let rest = i
+        for back in 0..last {
+            let axis = last - 1 - back
+            at[axis] = (rest % d.shape()[axis]).to_i64()
+            rest /= d.shape()[axis]
+        }
+        at.push(at[last - 1])
+        expected.push(v.get(at)?)
+    }
+    assert d.to_tensor().into_vec() == expected
 }
 
 test "copies keep every bit of any f64 view" (seed: u64, mut t: std.Tape) { check_copies<f64>(mut t)? }

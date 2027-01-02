@@ -208,7 +208,8 @@ To update an array in place, as `t += b` does, call `t.apply(.Add, b)?` on the t
 | Rank | NumPy | Hematite | Differences and limits |
 |---:|---|---|---|
 | 2 | `np.dot(a, b)` | `a.matmul(b)?` | For matrices. Higher ranks broadcast batches. Requires a BLAS provider. |
-| 19 | `np.diag(a)` | [#5](https://github.com/desboisGIT/hematite/issues/5) | For a copy, use `hematite.einsum("ii->i", [t.view()])?` with a BLAS provider. A borrowed diagonal is planned. |
+| 19 | `np.diag(a)` | `a.diagonal()?` | The main diagonal of a matrix or a stack. Borrows. Does not build a matrix from a vector. |
+| – | `np.trace(a)` | `a.trace()?` | One matrix. No batch axes. |
 | 28 | `np.linalg.inv(a)` | `a.inverse()?` | One square matrix or a stack. An exact zero pivot gives an error. |
 | 45 | `np.linalg.solve(a, x)` | `a.solve(x)?` | One square system or a stack, with the shape rules of NumPy 2. |
 | 49 | `np.linalg.pinv(a)` | `a.least_squares(hematite.Tensor.eye<f64>(a.shape()[0])?.view())?.x` | Solve against the identity. Rank cutoffs may differ. |
