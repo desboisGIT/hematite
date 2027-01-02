@@ -55,3 +55,9 @@ test "expm1 graph values and slopes match array kernels" (seed: u64, mut t: std.
         }
     }
 }
+
+test "expm1 keeps the last bit above -1" {
+    // The exact value is -1 + 6.6e-17, next to the middle of -1 and the number above it.
+    let v = View.from_slice<f64>([5], Vec.filled(5, -37.25f64))?
+    for y in v.expm1().as_slice() { assert y == -0.9999999999999999 }
+}

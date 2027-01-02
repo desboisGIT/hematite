@@ -331,3 +331,27 @@ test "least squares reaches answers near the largest f64" {
         assert gap(x.view().scale(1.0e-308)?.view(), column(n, [1.5, 1.5])?.view())? < 1.0e-13
     }
 }
+
+test "a determinant keeps small values that elimination would lose" {
+    let rows: Vec<Vec<f64>> = [[two(1023.0), two(52.0), two(-52.0), 0.0], [two(900.0), 1.0, two(-180.0), 0.0], [two(600.0), two(500.0), two(-600.0), two(-710.0)]]
+    let exact: [f64; 3] = [-1.0, 0.0 - two(-180.0), two(-110.0) - two(-100.0)]
+    for i in 0..3u64 {
+        let a = Tensor.from_vec<f64>([2, 2], rows[i].clone())?
+        // The same two rows in the corner of a larger matrix, and the transposed one.
+        for n in [2u64, 15, 16, 40] {
+            let b = Tensor.eye<f64>(n)?
+            b.assign([Slice { stop: .Some(2) }, Slice { stop: .Some(2) }], a.view())?
+            assert b.view().determinant()? == exact[i]
+            assert b.view().transpose()?.determinant()? == exact[i]
+        }
+    }
+    // A singular matrix with such values is still singular.
+    for n in [2u64, 16] {
+        let c = Tensor.zeros<f64>([n, n])?
+        for j in 0..n.to_i64() {
+            c.set([0, j], two(1000.0))?
+            c.set([1, j], two(-60.0))?
+        }
+        assert c.view().determinant()? == 0.0
+    }
+}

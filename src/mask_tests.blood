@@ -288,3 +288,11 @@ test "combined masks match a lookup of each broadcast value" (seed: u64, mut t: 
         } } }
     }
 }
+
+test "one value on the left compares like one value on the right" {
+    let zero = Tensor.scalar<f64>(0.0)
+    let x = Tensor.from_vec<f64>([4], [-1.0, 0.0, 1.0, std.f64.NAN])?
+    let cases = [(Comparison.Eq, [false, true, false, false]), (.Ne, [true, false, true, true]), (.Lt, [false, false, true, false]),
+        (.Le, [false, true, true, false]), (.Gt, [true, false, false, false]), (.Ge, [true, true, false, false])]
+    for (op, want) in cases { assert zero.view().compare(op, x.view())?.as_slice() == want }
+}

@@ -70,3 +70,9 @@ test "last axis reductions have the bits of each row alone" {
     generated_rows<f32>()?
     generated_rows<f64>()?
 }
+
+test "a row whose variance lies next to a rounding step takes the exact way" {
+    // The exact variance is 1.7e-9 below the middle of two f32 values.
+    let row = Tensor.from_vec<f32>([4], [1.335099131943851e-12, 4667.0, 4977.0, 438.0])?
+    for x in row.view().broadcast_to([4, 4])?.to_tensor().variance_axis(1)?.as_slice() { assert x == 5332895.0 }
+}
