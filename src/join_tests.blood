@@ -47,3 +47,91 @@ test "stacking inner axes round trips through select" (seed: u64, mut t: std.Tap
     let rev = c.view().select(axis, 1)?.slice(1, Slice { step: -1 })?
     assert rev.to_tensor().into_vec() == Tensor.iota<f64>([m, n])?.into_vec()
 }
+
+// A reversed, transposed or plain view of random shape, which may have empty axes.
+priv fn check_moves<T: Element + Copy + std.Storable + std.Eq>(mut t: std.Tape) fails { Error } {
+    let owner = Tensor.iota<T>([t.pick(4), 1 + t.pick(3), t.pick(6)])?
+    let v = owner.view().permute(if t.pick(2) == 0 { [0u64, 1, 2] } else { [2u64, 0, 1] })?
+    if t.pick(2) == 0 { v = v.slice(-1, Slice { step: -1 })? }
+    if t.pick(2) == 0 { v = v.slice(0, Slice { step: 2 })? }
+    let at = t.pick(3)
+    let axis = if t.pick(2) == 0 { at.to_i64() } else { at.to_i64() - 3 }
+    let size = v.shape()[at].to_i64()
+
+    let count = t.pick(4)
+    let picks: Vec<i64> = []
+    for i in 0..size { for _ in 0..count { picks.push(i) } }
+    let repeated = v.repeat(axis, count)?
+    let taken = v.take(axis, picks)?
+    assert repeated.shape() == taken.shape() && repeated.as_slice() == taken.as_slice()
+
+    let counts: [u64] = [t.pick(3), 1 + t.pick(2), t.pick(3), 1 + t.pick(3)]
+    let tiled = v.tile(counts)?
+    assert tiled.shape() == [counts[0], counts[1] * v.shape()[0], counts[2] * v.shape()[1], counts[3] * v.shape()[2]]
+    let k: u64 = 0
+    for a in 0..tiled.shape()[0] { for b in 0..tiled.shape()[1] { for c in 0..tiled.shape()[2] { for d in 0..tiled.shape()[3] {
+        assert tiled.as_slice()[k] == v.get([(b % v.shape()[0]).to_i64(), (c % v.shape()[1]).to_i64(), (d % v.shape()[2]).to_i64()])?
+        k += 1
+    } } } }
+    assert k == tiled.len()
+
+    let shift = t.pick(25).to_i64() - 12
+    let from: Vec<i64> = []
+    for i in 0..size { from.push((((i - shift) % size) + size) % size) }
+    let rolled = v.roll(axis, shift)?
+    let moved = v.take(axis, from)?
+    assert rolled.shape() == moved.shape() && rolled.as_slice() == moved.as_slice()
+
+    let parts = 1 + t.pick(4)
+    match try v.split(axis, parts) {
+        .Err(e) => { assert size.to_u64() % parts != 0 && e is .UnevenSplit },
+        .Ok(pieces) => {
+            assert pieces.len() == parts
+            let joined = concatenate(pieces, axis)?
+            assert joined.shape() == v.shape() && joined.as_slice() == v.to_tensor().as_slice()
+        },
+    }
+}
+
+test "repeat, tile, roll and split match selecting the same positions" (seed: u64, mut t: std.Tape) {
+    check_moves<f32>(mut t)?
+    check_moves<f64>(mut t)?
+}
+
+test "repeat and tile of scalars, zero counts and oversized results" {
+    let x = Tensor.from_vec<f64>([2, 2], [1.0, 2.0, 3.0, 4.0])?
+    assert x.repeat(-1, 2)?.into_vec() == [1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0]
+    assert x.repeat(0, 0)?.shape() == [0, 2]
+    assert x.tile([2])?.into_vec() == [1.0, 2.0, 1.0, 2.0, 3.0, 4.0, 3.0, 4.0]
+    assert x.tile([])?.into_vec() == [1.0, 2.0, 3.0, 4.0]
+    assert x.tile([0, 1])?.shape() == [0, 2]
+    let scalar = Tensor.scalar<f64>(7.0)
+    assert scalar.tile([])?.shape().is_empty()
+    assert scalar.tile([2, 1])?.shape() == [2, 1] && scalar.tile([2, 1])?.into_vec() == [7.0, 7.0]
+    assert (try scalar.repeat(0, 2)) is .Err(.Axis)
+    let huge = std.u64.MAX
+    assert (try x.repeat(0, huge)) is .Err(.ShapeOverflow) && (try x.repeat(0, 1 << 60)) is .Err(.ShapeOverflow)
+    assert (try x.tile([huge])) is .Err(.ShapeOverflow) && (try x.tile([1 << 40, 1 << 40])) is .Err(.ShapeOverflow)
+    let none = Tensor.zeros<f64>([0, 2])?
+    assert none.repeat(0, huge)?.shape() == [0, 2] && (try none.tile([huge])) is .Err(.ShapeOverflow)
+}
+
+test "roll takes any shift and split borrows equal parts" {
+    let x = Tensor.iota<f64>([5])?
+    assert x.roll(0, 2)?.into_vec() == [3.0, 4.0, 0.0, 1.0, 2.0]
+    assert x.roll(-1, -1)?.into_vec() == [1.0, 2.0, 3.0, 4.0, 0.0]
+    // i64.MAX is 2 and i64.MIN is -3 positions past a multiple of 5.
+    assert x.roll(0, std.i64.MAX)?.into_vec() == x.roll(0, 2)?.into_vec()
+    assert x.roll(0, std.i64.MIN)?.into_vec() == x.roll(0, -3)?.into_vec()
+    assert Tensor.zeros<f64>([0, 3])?.roll(0, 1)?.shape() == [0, 3]
+    assert (try x.roll(1, 1)) is .Err(.Axis)
+
+    let y = Tensor.iota<f64>([2, 6])?
+    let parts = y.split(1, 3)?
+    assert parts.len() == 3 && parts[1].shape() == [2, 2] && parts[1].strides() == [6, 1]
+    assert parts[1].to_tensor().into_vec() == [2.0, 3.0, 8.0, 9.0]
+    assert (try y.split(1, 4)) is .Err(.UnevenSplit) && (try y.split(1, 0)) is .Err(.UnevenSplit) && (try y.split(1, 12)) is .Err(.UnevenSplit)
+    assert (try y.split(2, 1)) is .Err(.Axis)
+    let none = Tensor.zeros<f64>([0, 2])?
+    assert none.split(0, 3)?.len() == 3 && none.split(0, 3)?[2].shape() == [0, 2]
+}

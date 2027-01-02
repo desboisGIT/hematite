@@ -134,6 +134,7 @@ metadata and copies no element data. Prepare views once for repeated work.
 | `t.reshape(shape)?` | Change an owner's shape in place, preserving order and contents. |
 | `v.expand_dims(axis)?` | Insert a singleton axis. A negative axis counts from the end of the result. |
 | `v.squeeze()`, `v.squeeze_axis(axis)?` | Drop every singleton axis, or one named axis that must be a singleton. |
+| `v.split(axis, parts)?` | A `Vec` of `parts` views of equal size along the axis, in order. An axis that does not divide evenly, or 0 parts, returns `.UnevenSplit`. |
 
 Slice bounds are half-open and clipped as in Python. Use
 `hematite.Slice { start: .Some(1), stop: .Some(-1) }` to drop the two
@@ -192,6 +193,18 @@ takes the same arguments and joins equal shapes along a new axis. The axis
 defaults to 0. Placing a named view in the list moves it, so take fresh
 views from the owners as shown. Both copy their inputs
 and need at least one. Check every input before allocating the result.
+
+## Repeating and rolling
+
+| Operation | Result |
+|---|---|
+| `v.repeat(axis, count)?` | Each position along the axis `count` times in a row, as `np.repeat` with one number. |
+| `v.tile(counts)?` | The whole array `counts[i]` times along axis i. The counts line up with the last axes. Missing counts are 1, and extra counts add leading axes, as in `np.tile`. |
+| `v.roll(axis, shift)?` | Every position moved by `shift`, toward the end if it is positive. What leaves one end comes in at the other. The shift may be negative or larger than the axis. |
+
+All three copy, and axes may be negative. `repeat` and `roll` always take an axis, while NumPy works on the flattened
+array if none is given. A count of 0 gives an empty axis. `repeat` and `tile` return `.ShapeOverflow`
+before they allocate if the result is too large.
 
 ## Elementwise math
 
@@ -1338,6 +1351,7 @@ A project that also uses its `linalg` package directly must pick the same versio
 | `.UnknownNode`, `.NotOneValue` | A node that the graph does not have, or a loss that holds more or less than one value |
 | `.EmptyInput`, `.JoinShape` | Joining no arrays, an empty input of `convolve` or `correlate`, no known points for `interp`, or checking a gradient at an empty input, or joining arrays whose other axes differ; also picks from nothing, or a Fourier transform of no values |
 | `.NotSingleton` | Squeezing an axis whose size is not one |
+| `.UnevenSplit` | `split` into 0 parts, or into parts that would not have the same size, with the axis, its size and the number of parts |
 | `.InvalidBounds` | NaN or reversed bounds in `clip`, a nonfinite end in `linspace`, a range or edges that a histogram cannot use, positions for `interp` that do not increase, a negative or NaN tolerance, an optimizer setting outside its range, or a setting of `layer_norm`, `batch_norm` or `dropout` outside its range, or a negative saved variance; also a setting or range of a [random draw](#random-numbers), or a `spacing` of frequencies that is 0, NaN or infinite |
 | `.DegreesOfFreedom` | Too few samples for the requested `ddof`, or a group of `batch_norm` with fewer than two elements |
 | `.InvalidNpy`, `.UnsupportedNpy` | Damaged NumPy data, or a valid format this version does not read |

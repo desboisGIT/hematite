@@ -269,8 +269,14 @@ pub fn Tensor.reduce_block<T: Element + Copy + std.Storable>(v: Tensor<T>, op: R
 /// Like `View.reduce_blocks`. Join the results of all blocks of this view, in the order of their indices and with the same `op`.
 pub fn Tensor.reduce_blocks<T: Element + Copy + std.Storable>(v: Tensor<T>, op: Reduction, blocks: [Block]) -> T fails { Error } { v.view().reduce_blocks(op, blocks)? }
 
+/// Like `View.repeat`. Repeat each position along an axis `count` times in a row.
+pub fn Tensor.repeat<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64, count: u64) -> Tensor<T> fails { Error } { v.view().repeat(axis, count)? }
+
 /// Like `View.rfft`. The Fourier transform of real values along an axis, by default the last.
 pub fn Tensor.rfft<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64 = -1) -> Complex<T> fails { Error } { v.view().rfft(axis)? }
+
+/// Like `View.roll`. Move every position along an axis by `shift`, toward the end if it is positive.
+pub fn Tensor.roll<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64, shift: i64) -> Tensor<T> fails { Error } { v.view().roll(axis, shift)? }
 
 /// Like `View.round`. Round each element to the nearest integer, with halfway values rounded to even.
 pub fn Tensor.round<T: Element + Copy + std.Storable>(v: Tensor<T>) -> Tensor<T> { v.view().round() }
@@ -317,6 +323,9 @@ pub fn Tensor.solve_triangular<T: Element + Copy + std.Storable>(a: Tensor<T>, b
 /// Like `View.sort`. A new array with the values along the axis in rising order, NaN last.
 pub fn Tensor.sort<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64 = -1) -> Tensor<T> fails { Error } { v.view().sort(axis)? }
 
+/// Like `View.split`. Divide an axis into `parts` views of equal size, in order and without copying.
+pub fn Tensor.split<T: Element + Copy + std.Storable>(v: Tensor<T>, axis: i64, parts: u64) -> Vec<View<T>> fails { Error } { v.view().split(axis, parts)? }
+
 /// Like `View.sqrt`. Square root of each element.
 pub fn Tensor.sqrt<T: Element + Copy + std.Storable>(v: Tensor<T>) -> Tensor<T> { v.view().sqrt() }
 
@@ -352,6 +361,9 @@ pub fn Tensor.tan<T: Element + Copy + std.Storable>(v: Tensor<T>) -> Tensor<T> {
 
 /// Like `View.tanh`. Hyperbolic tangent of each element.
 pub fn Tensor.tanh<T: Element + Copy + std.Storable>(v: Tensor<T>) -> Tensor<T> { v.view().tanh() }
+
+/// Like `View.tile`. Repeat the whole array, with one count per axis.
+pub fn Tensor.tile<T: Element + Copy + std.Storable>(v: Tensor<T>, counts: [u64]) -> Tensor<T> fails { Error } { v.view().tile(counts)? }
 
 /// Like `View.to_npy`. Materialize a view in logical row-major order, preserving all bits.
 pub fn Tensor.to_npy<T: Element + Copy + std.Storable>(v: Tensor<T>) -> Vec<u8> fails { Error } { v.view().to_npy()? }

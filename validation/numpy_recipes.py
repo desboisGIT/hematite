@@ -142,6 +142,8 @@ def operators():
         "np.fft.irfft(np.fft.rfft(a), 2)": np.fft.irfft(np.fft.rfft(a), 2),
         "np.fft.fft(a + 1j * b).imag": np.fft.fft(a + 1j * b).imag,
         "np.fft.rfftfreq(8, 0.5)": np.fft.rfftfreq(8, 0.5),
+        "np.roll(x, 3)": np.roll(x, 3),
+        "np.split(a, 2)[1]": np.split(a, 2)[1],
         "a + b": a + b,
         "np.trace(a)": np.trace(a),
         "np.linalg.norm(a, 1, axis=0)": np.linalg.norm(a, 1, axis=0),
@@ -193,7 +195,7 @@ BINDINGS = {
     "values": "[-2.0f64, 1.0f64]",
     "rng": "std.rand.seeded(7)",
 }
-VIEWS = {"asarray", "diag", "atleast_1d", "atleast_2d", "squeeze", "reshape", "ravel", "transpose", "b.T", "a[1]", "a[:, 1]", "x[::-1]", "grid[1:-1, 2:]"}
+VIEWS = {"asarray", "diag", "atleast_1d", "atleast_2d", "squeeze", "reshape", "ravel", "transpose", "b.T", "a[1]", "a[:, 1]", "x[::-1]", "grid[1:-1, 2:]", "np.split(a, 2)[1]"}
 
 
 def number(value):
