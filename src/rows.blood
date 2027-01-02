@@ -1,0 +1,222 @@
+namespace hematite
+
+// Only the reduced axis needs to be dense. Find each start separately so a
+// block may cross a plane, skip padding, or repeat a broadcast row.
+priv fn dense_rows<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, axis: i64) -> bool {
+    g.size >= 4 && g.stride == 1 && (axis == -1 || axis == v.rank().to_i64() - 1)
+}
+
+@derive(Copy)
+priv struct FourRows<T> {
+    a: [T]
+    b: [T]
+    c: [T]
+    d: [T]
+}
+
+@inline(always)
+priv fn row_block<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, j: u64) -> FourRows<T> {
+    let a = row_in_order(v, j).base.to_u64()
+    let b = row_in_order(v, j + 1).base.to_u64()
+    let c = row_in_order(v, j + 2).base.to_u64()
+    let d = row_in_order(v, j + 3).base.to_u64()
+    FourRows { a: v.data[a..a + g.size], b: v.data[b..b + g.size], c: v.data[c..c + g.size], d: v.data[d..d + g.size] }
+}
+
+// Constant lane indices let LLVM shuffle four vector loads.
+@inline(always)
+priv fn tile<T: Element + Copy + std.Storable>(r: FourRows<T>, i: u64) -> [simd<f64, 4>; 4] {
+    let a = Element.four<T>(r.a, i).to_array()
+    let b = Element.four<T>(r.b, i).to_array()
+    let c = Element.four<T>(r.c, i).to_array()
+    let d = Element.four<T>(r.d, i).to_array()
+    [std.simd.f64x4.from_array([a[0], b[0], c[0], d[0]]),
+     std.simd.f64x4.from_array([a[1], b[1], c[1], d[1]]),
+     std.simd.f64x4.from_array([a[2], b[2], c[2], d[2]]),
+     std.simd.f64x4.from_array([a[3], b[3], c[3], d[3]])]
+}
+
+@inline(always)
+priv fn across_rows<T: Element + Copy + std.Storable>(r: FourRows<T>, i: u64) -> simd<f64, 4> {
+    std.simd.f64x4.from_array([Element.wide<T>(r.a[i]), Element.wide<T>(r.b[i]), Element.wide<T>(r.c[i]), Element.wide<T>(r.d[i])])
+}
+
+@inline(always)
+priv fn add_rows(mut s: FourSums, x: simd<f64, 4>) {
+    let next = s.total + x
+    s.correction = s.correction + lost(s.total, x, next)
+    s.total = next
+}
+
+@inline(always)
+priv fn row_total<T: Element + Copy + std.Storable, K: Term>(r: FourRows<T>, term: K) -> simd<f64, 4> {
+    let s = four_sums()
+    let i: u64 = 0
+    while r.a.len() - i >= 4 {
+        for x in tile(r, i) { add_rows(mut s, Term.of(term, x)) }
+        i += 4
+    }
+    while i < r.a.len() {
+        add_rows(mut s, Term.of(term, across_rows(r, i)))
+        i += 1
+    }
+    s.total + s.correction
+}
+
+@inline(always)
+priv fn last_row_sums<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, op: Reduction, mut data: Vec<T>) {
+    if g.count >= 4 { sum_blocks(v, g, op, mut data) }
+    if v.rank() == 2 {
+        let divisor = if op == .Mean { g.size.to_f64() } else { 1.0 }
+        for j in data.len()..g.count {
+            let at = v.layout.base + j.to_i64() * v.strides()[0]
+            let total = stripe(v.data, .Sum, at, 1, g.size)
+            data.push(Element.narrow<T>(total / divisor))
+        }
+    }
+}
+
+@inline(never)
+priv fn sum_blocks<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, op: Reduction, mut data: Vec<T>) {
+    let divisor = if op == .Mean { g.size.to_f64() } else { 1.0 }
+    while g.count - data.len() >= 4 {
+        let j = data.len()
+        let r = row_block(v, g, j)
+        if !compensates<T>() {
+            if try_rows(r, divisor, false, false) is .Some(values) {
+                for x in values { data.push(x) }
+                continue
+            }
+        }
+        let total = row_total(r, Plain {})
+        if std.simd.boolx4.all(std.simd.f64x4.abs(total) <= std.simd.f64x4.splat(std.f64.MAX)) {
+            for x in total.to_array() { data.push(Element.narrow<T>(x / divisor)) }
+        } else {
+            for k in j..j + 4 {
+                let s = group_at(g, v, k)
+                data.push(Element.narrow<T>(stripe(v.data, op, s.base, s.stride, s.size)))
+            }
+        }
+    }
+}
+
+priv struct ScaledRow {
+    origin: simd<f64, 4>
+    denom: simd<f64, 4>
+    mean: simd<f64, 4>
+    square: bool
+}
+
+priv impl Term for ScaledRow {
+    @inline(always)
+    fn of(t: ScaledRow, x: simd<f64, 4>) -> simd<f64, 4> {
+        let z = (x - t.origin) / t.denom - t.mean
+        if t.square { z * z } else { z }
+    }
+}
+
+priv fn row_moments<T: Element + Copy + std.Storable>(r: FourRows<T>, divisor: u64, root: bool) -> Option<[T; 4]> {
+    let origin = across_rows(r, 0)
+    let zero = std.simd.f64x4.splat(0.0)
+    let scale = zero
+    let all = zero
+    let i: u64 = 0
+    while r.a.len() - i >= 4 {
+        for x in tile(r, i) {
+            let d = std.simd.f64x4.abs(x - origin)
+            scale = std.simd.f64x4.max(scale, d)
+            all = all + d
+        }
+        i += 4
+    }
+    while i < r.a.len() {
+        let d = std.simd.f64x4.abs(across_rows(r, i) - origin)
+        scale = std.simd.f64x4.max(scale, d)
+        all = all + d
+        i += 1
+    }
+    if !std.simd.boolx4.all(all <= std.simd.f64x4.splat(std.f64.MAX)) { return .None }
+    let denom = std.simd.f64x4.select(scale > zero, scale, std.simd.f64x4.splat(1.0))
+    let mean = row_total(r, ScaledRow { origin, denom, mean: zero, square: false }) / std.simd.f64x4.splat(r.a.len().to_f64())
+    let squares = row_total(r, ScaledRow { origin, denom, mean, square: true })
+    let out = [Element.narrow<T>(0.0); 4]
+    for k in 0..4 {
+        let m = Moments { origin: origin.to_array()[k], scale: scale.to_array()[k], mean: mean.to_array()[k], squares: squares.to_array()[k] }
+        out[k] = Element.narrow<T>(spread_value(m, divisor, root))
+    }
+    .Some(out)
+}
+
+priv fn row_spreads<T: Element + Copy + std.Storable>(v: View<T>, g: Groups, ddof: u64, root: bool, mut data: Vec<T>) {
+    while g.count - data.len() >= 4 {
+        let j = data.len()
+        let r = row_block(v, g, j)
+        if !compensates<T>() {
+            if try_rows(r, (g.size - ddof).to_f64(), true, root) is .Some(values) {
+                for x in values { data.push(x) }
+                continue
+            }
+        }
+        if row_moments(r, g.size - ddof, root) is .Some(out) {
+            for x in out { data.push(x) }
+        } else {
+            for k in j..j + 4 { data.push(Element.narrow<T>(spread(v, group_at(g, v, k), ddof, root))) }
+        }
+    }
+}
+
+// As in single_columns and single_spreads, try a single pass in f64.
+// Accept it only when the error interval rounds to one f32.
+@inline(always)
+priv fn try_rows<T: Element + Copy + std.Storable>(r: FourRows<T>, divisor: f64, squares: bool, root: bool) -> Option<[T; 4]> {
+    // Keep n * epsilon small in both bounds, even for very long rows.
+    if r.a.len() > (1u64 << 32) { return .None }
+    let origin = across_rows(r, 0)
+    let sum = std.simd.f64x4.splat(0.0)
+    let extra = sum
+    let i: u64 = 0
+    while r.a.len() - i >= 4 {
+        for x in tile(r, i) {
+            if squares {
+                let d = x - origin
+                sum = sum + d
+                extra = std.simd.f64x4.fma(d, d, extra)
+            } else {
+                sum = sum + x
+                extra = extra + std.simd.f64x4.abs(x)
+            }
+        }
+        i += 4
+    }
+    while i < r.a.len() {
+        let x = across_rows(r, i)
+        if squares {
+            let d = x - origin
+            sum = sum + d
+            extra = std.simd.f64x4.fma(d, d, extra)
+        } else {
+            sum = sum + x
+            extra = extra + std.simd.f64x4.abs(x)
+        }
+        i += 1
+    }
+    let n = r.a.len().to_f64()
+    let out = [Element.narrow<T>(0.0); 4]
+    for k in 0..4 {
+        let s = sum.to_array()[k]
+        let a = extra.to_array()[k]
+        if !s.is_finite() || !a.is_finite() { return .None }
+        let value = if squares { a - s * s / n } else { s }
+        // For sums, a is the sum of magnitudes. Allow twice n * epsilon * a
+        // for its own rounding and the distance to the compensated total.
+        // For squares, use the shifted second moment bound of single_spreads.
+        let error = if squares { 4.0 * (n + 8.0) * std.f64.EPSILON * a } else { 2.0 * n * std.f64.EPSILON * a }
+        let low = (value - error) / divisor
+        let high = (value + error) / divisor
+        if squares && low < 0.0 { return .None }
+        out[k] = Element.narrow<T>(if root { low.sqrt() } else { low })
+        let other = Element.narrow<T>(if root { high.sqrt() } else { high })
+        if Element.wide<T>(out[k]).to_bits() != Element.wide<T>(other).to_bits() { return .None }
+    }
+    .Some(out)
+}

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Faster sums, means, variances and standard deviations along the last axis. Each row keeps the same result bit for bit.
 - Faster `compare` and `where` on arrays and broadcast inputs. Selected values keep every bit, including NaN payloads.
 - Faster `assign`, `fill`, `concatenate` and `stack` copy or fill whole rows when possible. All values keep their bits.
 - Faster `abs`, `sqrt` and `clip` for f32 and f64. On an Apple M4, these ran 4 to 14 times faster on 1024 × 1024 values and kept the same bits.

@@ -3884,3 +3884,29 @@ Medians of 18 samples in µs for 1024 × 1024, in order of whole, axis 0, axis 1
 At 32 × 32 the extremes took 7% to 19% of their old time. At 1 × 8 they
 took 75% to 100%. Forcing the scalar loop out of line slowed short means.
 Reading the dense slice directly kept sums and means within 5% at all sizes.
+
+## 2027-01-02 · Four rows at a time (#42)
+
+Transpose four vector loads so each lane adds one row in order. Keep the
+compensation and scaling in f64. For f32, try one pass in f64 first. Use
+the column bounds for variance and twice n times f64 epsilon times the sum
+of magnitudes for sums. If the ends round differently, repeat with
+compensation. Nonfinite totals or distances go back to the scalar code.
+Generated tests compare each result with that row alone, bit for bit.
+
+Median µs for 1024 × 1024 normal values. Eleven runs in turn on one Apple M4
+thread, Blood 0.0.30 release. Each cell gives 1114538 / now / NumPy 2.6.0.
+
+| Rows | f32 | f64 |
+|---|---:|---:|
+| Sum | 736 / 184 / 117 | 709 / 273 / 128 |
+| Mean | 737 / 185 / 120 | 709 / 273 / 129 |
+| Variance | 4241 / 236 / 411 | 4492 / 1100 / 658 |
+| Standard deviation | 4237 / 236 / 410 | 4491 / 1099 / 655 |
+
+The f64 sum and mean still take 2.1 times NumPy's time. Eight rows at
+once and comparing magnitudes to find the rounding error were no faster.
+Tracking the largest magnitude for f32 sums took 270 µs. Adding magnitudes
+gave a tighter bound and fewer retries. At 32 × 32 all four row operations
+improved. At 2 × 4 they changed by at most 1.4 ns. Column times stayed
+within 2% at all three sizes. We did not time x86-64.

@@ -582,6 +582,8 @@ pub fn View.reduce_axis<T: Element + Copy + std.Storable>(v: View<T>, axis: i64,
     }
     if adjacent_columns(v, g, axis) {
         column_sums(v, g, op, mut data)
+    } else if dense_rows(v, g, axis) {
+        last_row_sums(v, g, op, mut data)
     }
     for j in data.len()..g.count {
         let s = group_at(g, v, j)
