@@ -3990,3 +3990,26 @@ All 2³² f32 inputs gave the same largest errors at the same inputs as on the M
 - **Checks.** `searchsorted` against a count of the values in front, for f32 and f64, for a vector with steps and a reversed column, and for values in every
   layout. `bincount` against one pass for each label. Both against NumPy.
 - No timings were taken. Each value is searched on its own, also if the values are sorted too.
+
+## 2027-01-02 · Small values that a determinant lost
+
+An independent review of everything since 1d7ab78 found one wrong value, which is older. The determinant of [[2^1023, 2^52], [2^-52, 0]] was 0 and that of
+its transpose -1, the exact one. Dividing 2^-52 by the pivot gives 2^-1075, which rounds to zero, so its row is never updated. The zero pivot need not show:
+[[2^600, 2^500], [2^-600, 2^-710]] gave 7.7e-34, and the exact determinant is -7.88e-31. NumPy 2.6.0 returns 0 for the first one too.
+
+- **The check.** When the sizes in a matrix differ by more than 1e100, compare each pivot with n times 2^-1022 times the largest factor. A product that
+  rounds to zero is smaller than that. A pivot at or below the limit sends the matrix to the elimination with wide numbers, as an overflow does.
+- **Only the pivots count.** Gaussian kernels have values down to 1e-300 beside ones and keep the fast way, because their pivots are large enough.
+- **Cost.** Apple M4, best of nine samples in each of two alternating runs, for n × n normal values and exp(-150 abs x) of them, in ns:
+
+| n | Normal, old | Normal, new | Kernel, old | Kernel, new |
+|---:|---:|---:|---:|---:|
+| 2 | 136, 110 | 132, 95 | 62, 62 | 72, 64 |
+| 8 | 427, 374 | 408, 361 | 279, 272 | 305, 304 |
+| 32 | 3,390, 3,043 | 3,448, 3,243 | 2,993, 3,013 | 3,310, 3,364 |
+| 128 | 60,618, 62,083 | 66,511, 68,733 | 64,154, 64,515 | 68,425, 69,528 |
+| 1024 | 15,618,416, 15,842,291 | 15,995,083, 15,786,093 | 15,699,666, 15,680,635 | 16,058,937, 16,075,854 |
+
+- **Not changed.** `solve` and `inverse` can lose such a value as well. Their answers then fit a matrix that differs from the given one by less than rounding does.
+- **Tests that could not fail.** The review changed the code in 54 ways, and the tests noticed 51. Three new tests cover `.Le` with one value on the left, a row
+  variance next to a rounding step, and the last bit of `expm1(-37.25)`. Each fails with its fault put back.

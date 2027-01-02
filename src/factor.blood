@@ -939,9 +939,18 @@ priv fn keep_result(mut out: Vec<f64>, move part: Vec<f64>, count: u64) {
     out.append_copy(part)
 }
 
+// Whether a product that rounded to zero could have changed a pivot. Each one is below 2^-1074 times the largest value, and there are n at most.
+priv fn pivots_underflow(lu: [f64], n: u64) -> bool {
+    let limit = top_size(lu) * 2.2250738585072014e-308 * n.to_f64()
+    for i in 0..n { if lu[i * n + i].abs() <= limit { return true } }
+    false
+}
+
 // Zero exactly when `solve` calls the matrix singular, unless the result underflows.
 priv fn factor_determinant(move a: Vec<f64>, n: u64) -> f64 {
-    let risky = may_overflow(top_size(a), n)
+    let top = top_size(a)
+    let uneven = mixed(a, top)
+    let risky = uneven || may_overflow(top, n)
     let kept: Vec<f64> = if risky { a.clone() } else { [] }
     let swaps: Vec<u64> = []
     if n < LU_FROM {
@@ -952,7 +961,7 @@ priv fn factor_determinant(move a: Vec<f64>, n: u64) -> f64 {
         a = lu
         swaps = own
     }
-    if !risky || all_finite(a) { return pivot_product(a, n, swaps) }
+    if !risky || (all_finite(a) && !(uneven && pivots_underflow(a, n))) { return pivot_product(a, n, swaps) }
     let u = wides(kept)
     let order = Vec.filled(n, 0u64)
     eliminate_wide(mut u, n, mut order).narrow()
