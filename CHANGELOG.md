@@ -1,19 +1,29 @@
 # Changelog
 
-## Unreleased
+## v0.6.1 · Norms, triangular systems and faster math
 
-- Sums and means of the columns of a 1024 × 1024 matrix are 1.3 to 1.7 times as fast on two AMD processors. Means of ten columns that skip NaN are 1.5 to 1.7 times as fast on an AMD EPYC and 1.3 times on an Apple M4. All of them keep their bits.
-- f32 `pow` with an exponent such as 3 or 0.7 is about 1.4 times as fast, and f64 `tan` 1.1 times, on an Apple M4 and an AMD EPYC server. The results keep their bits.
-- `Tensor.linspace` is 2.5 to 2.7 times as fast on an Apple M4 and about 4 times on an AMD EPYC server. f64 `log`, `exp` and `log1p` are about 1.2 times as fast on the EPYC. All of them keep their bits.
-- f32 `expm1`, `log1p` and `tan` are 1.4 to 2.0 times as fast as before on an Apple M4, and 1.7 to 2.7 times on an AMD EPYC server. The last digit of f32 results can change.
+Programs that work with v0.6.0 need no edits. The last digit of f32 `expm1`, `log1p` and `tan` can change.
+
+### New
+
+- Measure arrays with [`norm` and `norm_axis`](docs/API.md#norms): `.L1`, `.L2` or `.Max`. Values near 1e300 or 1e-300 do not overflow or vanish on the way. By [@danyalyrn](https://github.com/danyalyrn).
 - Combine masks with `and`, `or`, `xor` and `not`, slice several axes in one call with `slices`, borrow a `diagonal` and add it up with `trace`.
   By [@danyalyrn](https://github.com/danyalyrn).
-- Measure arrays with `norm` and `norm_axis`: `.L1`, `.L2` or `.Max`. Values near 1e300 or 1e-300 do not overflow or vanish on the way. By [@danyalyrn](https://github.com/danyalyrn).
-- Read the values that `argmax_axis` and `argsort` point at with `take_along`, count labels with `bincount` and find places in a sorted vector with `searchsorted`.
-  By [@Nitjsefnie](https://github.com/Nitjsefnie).
 - Solve with a [triangular matrix](docs/API.md#triangular-systems), such as a factor from `cholesky`, without factoring it again: `solve_triangular`.
   By [@Nitjsefnie](https://github.com/Nitjsefnie).
-- Fixed: the determinant of a matrix whose values differ in size by more than about 1e100 could be 0, infinite or have the wrong sign.
+- Read the values that `argmax_axis` and `argsort` point at with `take_along`, count labels with `bincount` and find places in a sorted vector with `searchsorted`.
+  By [@Nitjsefnie](https://github.com/Nitjsefnie).
+
+### Faster
+
+- `Tensor.linspace` is 2.5 to 2.7 times as fast on an Apple M4 and about 4 times on an AMD EPYC server. f64 `log`, `exp` and `log1p` are about 1.2 times as fast on the EPYC. All of them keep their bits.
+- f32 `expm1`, `log1p` and `tan` are 1.4 to 2.0 times as fast as before on an Apple M4, and 1.7 to 2.7 times on an AMD EPYC server.
+- f32 `pow` with an exponent such as 3 or 0.7 is about 1.4 times as fast, and f64 `tan` 1.1 times, on an Apple M4 and an AMD EPYC server. The results keep their bits.
+- Sums and means of the columns of a 1024 × 1024 matrix are 1.3 to 1.7 times as fast on two AMD processors. Means of ten columns that skip NaN are 1.5 to 1.7 times as fast on an AMD EPYC and 1.3 times on an Apple M4. All of them keep their bits.
+
+### Fixed
+
+- The determinant of a matrix whose values differ in size by more than about 1e100 could be 0, infinite or have the wrong sign.
 
 ## v0.6.0 · Faster than NumPy in most of our test programs
 

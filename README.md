@@ -9,7 +9,7 @@
 with slicing, broadcasting, statistics, linear algebra and gradients.
 
 ```sh
-blood pkg add github:desboisGIT/hematite@v0.6.0
+blood pkg add github:desboisGIT/hematite@v0.6.1
 ```
 
 ```blood
@@ -59,12 +59,15 @@ Raw Blood is a plain loop that calls `exp`, `ln`, `sin` or `cos` on each number.
 as raw Blood there, and 1.04 to 1.65 times as fast as NumPy. [All numbers](benchmarks/README.md#exp-log-sin-and-cos),
 and [where NumPy is faster](#evidence-and-limits).
 
-**New in [v0.6.0](CHANGELOG.md)**
+**New in [v0.6.1](CHANGELOG.md)**
 
-- Train with [batch normalization](docs/TRAINING.md#use-batch-normalization) and [masked attention](docs/TRAINING.md#use-attention).
-- Twelve whole programs take 0.72 times NumPy's time at the median on an Apple M4, and 0.57 times on an AMD EPYC server. [All results](benchmarks/README.md#whole-programs-against-numpy).
-- Use `einsum`, solve [stacks of matrices](docs/API.md#stacks-of-matrices) and run [Fourier transforms](docs/API.md#fourier-transforms).
-- Sort along any axis. Read and write numeric text tables and NumPy `.npz` archives.
+- Measure arrays with [`norm`](docs/API.md#norms), and solve with a [triangular matrix](docs/API.md#triangular-systems) without factoring it again.
+- Count labels with `bincount`, find places in a sorted vector with `searchsorted`, and read values by position with `take_along`.
+- Combine masks with `and`, `or`, `xor` and `not`. Slice several axes in one call.
+- `linspace`, several math functions and sums of columns are faster.
+
+[v0.6](CHANGELOG.md#v060--faster-than-numpy-in-most-of-our-test-programs) added attention, batch normalization, `einsum`, Fourier transforms and `.npz` files. With it, twelve whole programs took 0.72 times NumPy's time
+at the median on an Apple M4, and 0.57 times on an AMD EPYC server. [All results](benchmarks/README.md#whole-programs-against-numpy).
 
 <a href="docs/ROADMAP.md"><img src="site/roadmap.png" width="838" alt="Roadmap as a drill core: v0.1 arrays, v0.2 science, v0.3 f32 and linear algebra, v0.4 automatic differentiation, v0.5 neural networks, later GPU."></a>
 
@@ -80,7 +83,7 @@ that is ready for the examples below:
 
 ```sh
 blood new examples && cd examples
-blood pkg add github:desboisGIT/hematite@v0.6.0
+blood pkg add github:desboisGIT/hematite@v0.6.1
 blood pkg add blas   # for matrix products, gradients, conv2d and covariance_blas
 ```
 
