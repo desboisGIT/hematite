@@ -17,6 +17,7 @@ def references():
     x, y = np.array(values), np.array([2., 5.])
     c, s = x[:, None], np.array(3.)
     m = np.array([True, False])
+    n = np.array([[True, False], [True, True]])
     z = np.array([np.nan, np.inf, 1.])
     return [
         np.array(values),
@@ -78,7 +79,9 @@ def references():
         np.argsort(x),
         np.sort(x),
         np.bincount([1, 1, 2]),
+        np.flatnonzero(n),
         np.isfinite(z),
+        np.nonzero(n),
         np.argmax(a),
         np.searchsorted(y, 3.),
         np.argmin(a),
@@ -206,6 +209,9 @@ def number(value):
 def assertions(name, expected):
     if name == "shape":
         return [f"assert got == {list(expected)}"]
+    if isinstance(expected, tuple):
+        return [f"assert got.len() == {len(expected)}",
+                *(f"assert got[{i}].as_slice() == {x.tolist()}" for i, x in enumerate(expected))]
     if np.isscalar(expected):
         if isinstance(expected, np.floating):
             return [f"assert (got - {number(expected)}).abs() < 1.0e-11"]
@@ -213,7 +219,7 @@ def assertions(name, expected):
     checks = [f"assert got.shape() == {list(expected.shape)}"]
     if name.startswith(("random.", "np.random.")):
         checks.append(f"assert got.is_finite().all() == {str(np.isfinite(expected).all()).lower()}")
-    elif expected.dtype == bool or "count" in name or name == "argsort":
+    elif expected.dtype == bool or "count" in name or name in ("argsort", "flatnonzero"):
         checks.append(f"assert got.as_slice() == {str(expected.ravel().tolist()).lower()}")
     else:
         source = "got.to_tensor()" if name in VIEWS else "got"

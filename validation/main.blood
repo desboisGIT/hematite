@@ -86,6 +86,8 @@ priv fn evaluate(c: Case) -> Output needs { blas.Blas } fails { hematite.Error, 
         "argmin" => return encode_indices(a.argmin_axis(c.axis, dims)?),
         "argmax" => return encode_indices(a.argmax_axis(c.axis, dims)?),
         "argsort" => return encode_indices(a.argsort(c.axis)?),
+        "flatnonzero" => return encode_indices(positive(a)?.flatnonzero()),
+        "nonzero" => return encode_indices(positive(a)?.nonzero()[c.axis.to_u64()]),
         "searchsorted" => return encode_indices(a.searchsorted(b, if c.keep { .Right } else { .Left })?),
         "bincount" => {
             let labels: Vec<i64> = []

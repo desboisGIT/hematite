@@ -4248,3 +4248,12 @@ is multiplied by H in the next step.
 | `tile([1, 2])` of a column | f64 | 1,321 | 618 | 505 | 1,331 | 888 | 712 |
 
 - **Still slow:** sixteen copies of a large array on the EPYC take 3.1 to 3.3 times NumPy's time. The result has 64 or 128 MB. For 64 × 64 f64 values the same call takes 0.75 times NumPy's time, so the memory for the result is the likely cause. This was not profiled.
+
+## 2027-01-02 · Positions of true values
+
+`flatnonzero` counts first, so that the list is allocated once. It then reads 64 flags at a time, skips groups without a true one,
+and writes each position before it knows whether to keep it, so random flags cost no branch.
+
+`nonzero` turns these positions into coordinates without a second walk over the mask. Positions within one row share all
+coordinates but the last, so it divides once for each such run and finds its end in steps that double. The positions become the
+coordinates of the last axis in place, so there is one list for each axis and no other.
