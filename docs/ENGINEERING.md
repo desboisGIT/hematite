@@ -4229,3 +4229,22 @@ is multiplied by H in the next step.
 - `roll` joins two slices. The shift is reduced first, so `i64.MIN` is as good as any other.
 - **New error variant.** `UnevenSplit` gives the axis, its size and the number of parts. `split` refuses uneven parts like `np.split`, not like `np.array_split`.
 - Not measured against NumPy. Blocks of fewer than 4 values are copied one by one, for example when `repeat` works on the last axis.
+
+## 2027-01-02 · Repeat short blocks faster
+
+- `repeat` along the last axis and `tile` of a column copy blocks of one value. The first version pushed each value. Now the array gets its full size first, and the loop writes into it.
+  Two copies have their own loop, and more copies use `std.slice.fill`. A plain inner loop instead of `fill` was slower for three copies on the EPYC than pushing.
+- Best time in µs for 1024 × 1024 values, one thread, Blood 0.0.30 and NumPy 2.6.0. The EPYC 9575F is a rented server that other work shared. [Its samples](../benchmarks/results/amd-epyc-9575f-repeat.json) also have 64 × 64.
+
+| Call | Type | M4 before | M4 after | M4 NumPy | EPYC before | EPYC after | EPYC NumPy |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `repeat(1, 2)` | f32 | 1,175 | 393 | 556 | 951 | 338 | 857 |
+| `repeat(1, 2)` | f64 | 1,189 | 483 | 497 | 998 | 438 | 737 |
+| `repeat(1, 3)` | f32 | 1,646 | 1,067 | 749 | 1,297 | 930 | 1,077 |
+| `repeat(1, 3)` | f64 | 1,448 | 1,139 | 723 | 1,516 | 1,072 | 1,088 |
+| `repeat(1, 16)` | f32 | 6,072 | 1,389 | 4,473 | 17,336 | 14,946 | 4,492 |
+| `repeat(1, 16)` | f64 | 5,983 | 2,958 | 4,282 | 32,958 | 27,349 | 8,768 |
+| `tile([1, 2])` of a column | f32 | 1,235 | 446 | 476 | 1,092 | 396 | 856 |
+| `tile([1, 2])` of a column | f64 | 1,321 | 618 | 505 | 1,331 | 888 | 712 |
+
+- **Still slow:** sixteen copies of a large array on the EPYC take 3.1 to 3.3 times NumPy's time. The result has 64 or 128 MB. For 64 × 64 f64 values the same call takes 0.75 times NumPy's time, so the memory for the result is the likely cause. This was not profiled.

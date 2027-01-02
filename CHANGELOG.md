@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- If you match every `hematite.Error`, add a case for `UnevenSplit`.
+- Repeat values along an axis with `repeat`, repeat a whole array with `tile`, move values around the end of an axis with `roll` and divide an axis into equal views with `split`.
+  By [@danyalyrn](https://github.com/danyalyrn).
+
 ## v0.6.1 · Norms, triangular systems and faster math
 
 Programs that work with v0.6.0 need no edits. The last digit of f32 `expm1`, `log1p` and `tan` can change.
