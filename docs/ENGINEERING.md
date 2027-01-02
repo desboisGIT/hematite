@@ -4161,3 +4161,17 @@ The sums and means that we kept take the same time on the M4, within 2%. Means o
 Generated tests compare both types with scalar loops. They cover empty shapes, offsets, reversed and repeated rows, tails, signed zeros, NaN and infinity.
 
 On the Ryzen, with the two dropped changes still in, no program slowed by more than 5%. In the full survey 40 of the cases did, 36 of them on 8² calls. None did in isolation.
+
+The version we kept, on a rented, shared and busy AMD EPYC 9575F. One fixed core, median µs of 36 samples in four alternating passes along axis 0
+([raw samples](../benchmarks/results/amd-epyc-9575f-columns.json)). The code of the maximum did not change, and its time still moved by 6 and 14%.
+
+| Call | 057a237 | New | NumPy 2.6.0 |
+|---|---:|---:|---:|
+| sum f32 1024x1024 | 153.0 | 105.5 | 55.2 |
+| mean f32 1024x1024 | 144.7 | 90.9 | 58.4 |
+| sum f64 1024x1024 | 289.4 | 166.8 | 95.3 |
+| mean f64 1024x1024 | 250.6 | 146.8 | 95.7 |
+| nan mean f32 1797x10 | 12.8 | 8.3 | 49.5 |
+| nan mean f64 1797x10 | 11.9 | 6.8 | 51.1 |
+| max f32 1024x1024 | 107.6 | 101.5 | 79.3 |
+| max f64 1024x1024 | 205.3 | 233.7 | 132.3 |
